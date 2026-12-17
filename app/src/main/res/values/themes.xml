@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="plum_dark">#FF1E0A2E</color>
+    <style name="Theme.Shpongleland" parent="@android:style/Theme.Material.NoActionBar.Fullscreen">
+        <item name="android:windowBackground">@color/plum_dark</item>
+        <item name="android:statusBarColor">@color/plum_dark</item>
+        <item name="android:navigationBarColor">@color/plum_dark</item>
+        <item name="android:windowLayoutInDisplayCutoutMode" tools:targetApi="28" xmlns:tools="http://schemas.android.com/tools">default</item>
+    </style>
+</resources>
