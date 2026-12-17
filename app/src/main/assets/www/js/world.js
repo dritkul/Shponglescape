@@ -53,6 +53,8 @@ let WDIST = new Float32Array(MAP_W * MAP_H); // distance from land for water sha
 const SPAWN = { x: 40, y: 51 };
 const SPAWNS = { npcs: [], mons: [] };
 const SIGNS = {};
+const BUILDINGS = []; // rektangler for tak og innendørs-sjekk
+let WET = new Uint8Array(MAP_W * MAP_H); // broer som står over vann
 
 function rng(seed) {
   return function () {
@@ -112,14 +114,15 @@ function stroke(pts, r, fn) {
 function road(pts, w) {
   stroke(pts, w, (x, y) => {
     const t = getT(x, y);
-    if (IS_WATER(t)) setT(x, y, T.BRIDGE);
+    if (IS_WATER(t)) { setT(x, y, T.BRIDGE); WET[idx(x, y)] = 1; }
     else if (t !== T.BRIDGE && t !== T.COBBLE && t !== T.WOOD && t !== T.STONEF) setT(x, y, T.PATH);
     const o = getO(x, y);
     if (o && o.t !== 'wall' && o.t !== 'fence') put(x, y, null);
   });
 }
 
-function building(x0, y0, x1, y1, mat, floor, doors) {
+function building(x0, y0, x1, y1, mat, floor, doors, info = {}) {
+  BUILDINGS.push(Object.assign({ x0, y0, x1, y1, mat }, info));
   for (let y = y0; y <= y1; y++)
     for (let x = x0; x <= x1; x++) {
       setT(x, y, floor);
@@ -187,6 +190,7 @@ function genWorld() {
   TILES = new Uint8Array(MAP_W * MAP_H);
   OBJ = new Array(MAP_W * MAP_H).fill(null);
   SPAWNS.npcs = []; SPAWNS.mons = [];
+  BUILDINGS.length = 0; WET = new Uint8Array(MAP_W * MAP_H);
   const R = rng(20261217);
 
   // 1. base ground
@@ -256,26 +260,26 @@ function genWorld() {
 
   // 6. village Lindvik
   fillRect(32, 45, 50, 54, T.COBBLE);
-  building(31, 38, 38, 44, 'stone', T.STONEF, [[34, 44], [35, 44]]);                 // bank
+  building(31, 38, 38, 44, 'stone', T.STONEF, [[34, 44], [35, 44]], { roof: '#1f8a7a', id: 'bank' });   // bank
   for (let x = 32; x <= 37; x++) put(x, 41, { t: 'booth' });
-  building(42, 38, 49, 44, 'wood', T.WOOD, [[45, 44], [46, 44]]);                    // butikk
+  building(42, 38, 49, 44, 'wood', T.WOOD, [[45, 44], [46, 44]], { roof: '#e0a030', id: 'shop' });      // butikk
   for (let x = 43; x <= 48; x++) put(x, 41, { t: 'counter', shop: 'handel' });
   put(43, 39, { t: 'crate' }); put(48, 39, { t: 'barrel' });
-  building(37, 28, 44, 34, 'stone', T.STONEF, [[40, 34], [41, 34]]);                 // kapell
+  building(37, 28, 44, 34, 'stone', T.STONEF, [[40, 34], [41, 34]], { roof: '#7a3fbf', id: 'museum', dome: 1 }); // museum
   put(40, 30, { t: 'altar' }); put(41, 30, { t: 'altar' });
   put(38, 32, { t: 'bench' }); put(43, 32, { t: 'bench' });
-  building(41, 55, 48, 60, 'stone', T.STONEF, [[43, 55], [44, 55], [45, 55], [46, 55]]); // smie
+  building(41, 55, 48, 60, 'stone', T.STONEF, [[43, 55], [44, 55], [45, 55], [46, 55]], { roof: '#5a4a72', id: 'smithy', chimney: [42, 57] }); // smie
   put(42, 57, { t: 'furnace' }); put(45, 58, { t: 'anvil' }); put(47, 59, { t: 'barrel' });
-  building(31, 55, 38, 60, 'wood', T.WOOD, [[34, 55], [35, 55]]);                    // kjøkken
+  building(31, 55, 38, 60, 'wood', T.WOOD, [[34, 55], [35, 55]], { roof: '#d9573a', id: 'kitchen', chimney: [32, 57] }); // kjøkken
   put(32, 57, { t: 'range' }); put(36, 58, { t: 'table' });
-  building(24, 44, 29, 49, 'wood', T.WOOD, [[26, 49]]);                              // hus vest
+  building(24, 44, 29, 49, 'wood', T.WOOD, [[26, 49]], { roof: '#d13b7a', id: 'house', chimney: [28, 45] }); // hus vest
   put(25, 45, { t: 'table' });
   put(42, 50, { t: 'well' });
   put(33, 46, { t: 'lamp' }); put(49, 46, { t: 'lamp' }); put(33, 53, { t: 'lamp' }); put(49, 53, { t: 'lamp' });
 
   // 7. farm
   fenceRect(15, 62, 22, 68, [[22, 64]]);
-  building(24, 64, 32, 70, 'wood', T.WOOD, [[28, 64]]);
+  building(24, 64, 32, 70, 'wood', T.WOOD, [[28, 64]], { roof: '#b8402a', id: 'barn' });
   put(25, 69, { t: 'hay' }); put(31, 69, { t: 'crate' });
   put(34, 66, { t: 'hay' }); put(34, 68, { t: 'hay' }); put(22, 79, { t: 'scarecrow' });
   for (let y = 74; y <= 83; y += 2) for (let x = 15; x <= 30; x++) if (getT(x, y) === T.FIELD && !getO(x, y) && R() < 0.85) put(x, y, { t: 'crop' });
@@ -293,11 +297,11 @@ function genWorld() {
   road([[39, 62], [48, 68], [58, 75]], 0.7);
   road([[66, 50], [61, 50]], 1.0);
   // bridge rails: make sure the bridge spans the river fully
-  for (let x = 55; x <= 63; x++) for (let y = 49; y <= 51; y++) if (getT(x, y) === T.WATER || getT(x, y) === T.DEEP) setT(x, y, T.BRIDGE);
+  for (let x = 55; x <= 63; x++) for (let y = 49; y <= 51; y++) if (getT(x, y) === T.WATER || getT(x, y) === T.DEEP) { setT(x, y, T.BRIDGE); WET[idx(x, y)] = 1; }
 
   // 9. pier
   const pc = coast[58];
-  for (let x = 2; x <= pc + 1; x++) { setT(x, 58, T.BRIDGE); setT(x, 59, T.BRIDGE); }
+  for (let x = 2; x <= pc + 1; x++) for (const y of [58, 59]) { if (IS_WATER(getT(x, y))) WET[idx(x, y)] = 1; setT(x, y, T.BRIDGE); }
   put(pc + 2, 56, { t: 'barrel' }); put(pc + 3, 56, { t: 'crate' });
 
   // 10. troll camp

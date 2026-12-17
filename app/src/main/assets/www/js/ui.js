@@ -1,8 +1,9 @@
 'use strict';
-/* Shpongleland – grensesnitt: tegning av verden, berøring, paneler, dialoger, tittelskjerm og oppstart */
+/* Shpongleland – grensesnitt: valg av visning, berøring, paneler, dialoger, tittelskjerm og oppstart */
 
 const $ = id => document.getElementById(id);
-const cv = $('cv'), gx = cv.getContext('2d', { alpha: false });
+// #cv er 2D-lerretet: hele bildet i klassisk visning, gjennomsiktig skjermlag over WebGL-lerretet (#gl) i 3D
+const cv = $('cv'), gx = cv.getContext('2d');
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmt = n => Math.floor(n).toLocaleString('nb-NO');
@@ -10,8 +11,18 @@ let VW = 0, VH = 0, DPR = 1, DPR_MAX = 2, Z = 48;
 let camX = SPAWN.x + 0.5, camY = SPAWN.y + 0.5, viewOff = 0, ox = 0, oy = 0;
 let mode = 'boot', selSlot = null, tapMark = null, mouse = null, hoverText = '';
 let lastFrame = 0, slowFrames = 0, hotSave = null;
-const PARTS = [];
-const ORBS = [0, 1, 2, 3, 4].map(i => ({ x: Math.random(), y: Math.random(), r: 0.25 + Math.random() * 0.25, s: 0.3 + i * 0.13, c: ['#ff5fa2', '#6be4ff', '#c77dff', '#ffd23f', '#2ec4b6'][i] }));
+// grafikkvalg hører til enheten, ikke karakteren: r = visning, q = kvalitet (0–2), dn = dag og natt
+const GFX_KEY = 'shpongleland.gfx';
+const GFX = (() => {
+  let g = null;
+  try { g = JSON.parse(localStorage.getItem(GFX_KEY)); } catch (e) { g = null; }
+  const coarse = !!(window.matchMedia && matchMedia('(pointer: coarse)').matches);
+  const d = { r: '3d', q: coarse ? 1 : 2, dn: true };
+  if (!g || typeof g !== 'object') return d;
+  return { r: g.r === '2d' ? '2d' : '3d', q: [0, 1, 2].includes(g.q) ? g.q : d.q, dn: g.dn !== false };
+})();
+function saveGfx() { try { localStorage.setItem(GFX_KEY, JSON.stringify(GFX)); } catch (e) { /* lagring utilgjengelig */ } }
+const use3d = () => R3.on && R3.ready();
 
 /* ---------- størrelse ---------- */
 const defaultZoom = () => clamp(Math.min(VW, VH) / 9, 30, 64);
@@ -21,8 +32,9 @@ function resize() {
   cv.width = Math.round(VW * DPR); cv.height = Math.round(VH * DPR);
   if (!S || !S.zoom) Z = defaultZoom();
   vignette = null; atm = null;
+  if (R3.ok) R3.resize();
 }
-let vignette = null, atm = null, atmAt = 0;
+let vignette = null;
 function getVignette() {
   if (vignette) return vignette;
   const c = document.createElement('canvas');
@@ -31,20 +43,6 @@ function getVignette() {
   gr.addColorStop(0, 'rgba(24,6,40,0)'); gr.addColorStop(1, 'rgba(24,6,40,.5)');
   g.fillStyle = gr; g.fillRect(0, 0, 256, 256);
   return (vignette = c);
-}
-function atmosphere(t) {
-  const w = Math.ceil(VW / 6), h = Math.ceil(VH / 6);
-  if (!atm || atm.width !== w || atm.height !== h) { atm = document.createElement('canvas'); atm.width = w; atm.height = h; atmAt = 0; }
-  if (t < atmAt) return atm;
-  atmAt = t + 120;
-  const g = atm.getContext('2d'), ts = t / 1000;
-  g.clearRect(0, 0, w, h);
-  for (const o of ORBS) {
-    const x = ((o.x + Math.sin(ts * o.s * 0.1 + o.r * 9) * 0.3) % 1 + 1) % 1 * w, y = ((o.y + Math.cos(ts * o.s * 0.08 + o.r * 5) * 0.3) % 1 + 1) % 1 * h;
-    glow(g, x, y, Math.max(w, h) * o.r, o.c, 0.07);
-  }
-  g.drawImage(getVignette(), 0, 0, w, h);
-  return atm;
 }
 
 /* ---------- posisjoner ---------- */
@@ -55,7 +53,6 @@ function rpos(e, t) {
   const a = tr[i], b = tr[i + 1];
   return { x: a[0] + (b[0] - a[0]) * u, y: a[1] + (b[1] - a[1]) * u, mv: k < 1, ph: ((tickNo * n + f) * 0.5) % 1 };
 }
-const toSX = x => x * Z + ox, toSY = y => y * Z + oy;
 
 /* ---------- utseende ---------- */
 const TROLL = { skin: '#86b06c', hair: '#3c5a2a', style: 'bald', shirt: '#5a3f7a', pants: '#3a2a3a', beard: '#557a3a' };
@@ -84,240 +81,67 @@ function playerState(t) {
 
 /* ---------- partikler ---------- */
 function puff(x, y, n, cols, sp = 1.6, life = 1.2, up = 0) {
+  if (use3d()) { R3.puff(x, y + 0.7, n, cols, sp, life, up); return; }
   for (let i = 0; i < n && PARTS.length < 220; i++) {
     const a = Math.random() * TAU, v = sp * (0.3 + Math.random() * 0.7);
     PARTS.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - up, l: life * (0.6 + Math.random() * 0.4), m: life, c: cols[i % cols.length], r: 0.06 + Math.random() * 0.08, g: up ? 0 : 1.5 });
   }
 }
 const SPORE_C = ['#9dff6a', '#c77dff', '#6be4ff', '#ffd23f', '#ff5fa2'];
-function ambient(x0, y0, x1, y1, dt) {
-  // sporer over skog, gnister over bål
-  let n = dt * 7;
-  while (n > 0 && PARTS.length < 160) {
-    if (Math.random() > n) break;
-    n--;
-    const x = x0 + Math.random() * (x1 - x0), y = y0 + Math.random() * (y1 - y0), tt = getT(Math.floor(x), Math.floor(y));
-    if (tt === T.FOREST || tt === T.SWAMP || Math.random() < 0.15)
-      PARTS.push({ x, y, vx: (Math.random() - 0.5) * 0.15, vy: -0.12 - Math.random() * 0.2, l: 4, m: 4, c: SPORE_C[Math.floor(Math.random() * 5)], r: 0.04 + Math.random() * 0.05, g: 0, w: Math.random() * TAU });
-  }
-  for (const f of FIRES) if (Math.random() < dt * 4 && PARTS.length < 200) PARTS.push({ x: f.x + 0.4 + Math.random() * 0.2, y: f.y + 0.4, vx: (Math.random() - 0.5) * 0.3, vy: -0.8, l: 1, m: 1, c: '#ff8a3d', r: 0.04, g: 0 });
-}
-function stepParts(dt) {
-  for (let i = PARTS.length - 1; i >= 0; i--) {
-    const p = PARTS[i];
-    p.l -= dt;
-    if (p.l <= 0) { PARTS.splice(i, 1); continue; }
-    p.vy += p.g * dt; p.x += p.vx * dt; p.y += p.vy * dt;
-    if (p.w !== undefined) { p.w += dt * 2; p.x += Math.sin(p.w) * dt * 0.15; }
-  }
-}
 
-/* ---------- tegning ---------- */
-const FLAT = { crop: 1, reed: 1, shroom: 1 };
-function render(t, dt) {
-  const g = gx;
-  g.setTransform(DPR, 0, 0, DPR, 0, 0);
-  const tsec = t / 1000;
-  // kamera
-  let tx, ty;
-  if (mode === 'play') { const r = rpos(P, t); tx = r.x + 0.5; ty = r.y + 0.5; }
-  else { tx = 44 + Math.sin(tsec / 22) * 9; ty = 46 + Math.sin(tsec / 31) * 6; }
-  camX = tx; camY = ty;
-  const targetOff = mode === 'play' ? viewTarget() : 0;
-  viewOff += (targetOff - viewOff) * Math.min(1, dt * 6);
-  ox = Math.round((VW / 2 + viewOff - camX * Z) * DPR) / DPR;
-  oy = Math.round((VH * 0.54 - camY * Z) * DPR) / DPR;
-  const x0 = Math.floor(-ox / Z) - 1, x1 = Math.ceil((VW - ox) / Z) + 1, y0 = Math.floor(-oy / Z) - 2, y1 = Math.ceil((VH - oy) / Z) + 3;
-
-  g.fillStyle = '#21184a'; g.fillRect(0, 0, VW, VH);
-  // bakke
-  chunkBudget = Math.max(chunkBudget, 2);
-  const cs = CH * Z;
-  for (let cy = Math.max(0, Math.floor(y0 / CH)); cy <= Math.min(Math.ceil(MAP_H / CH) - 1, Math.floor(y1 / CH)); cy++)
-    for (let cx = Math.max(0, Math.floor(x0 / CH)); cx <= Math.min(Math.ceil(MAP_W / CH) - 1, Math.floor(x1 / CH)); cx++) {
-      const c = getChunk(cx, cy), sx = cx * cs + ox, sy = cy * cs + oy;
-      if (c) g.drawImage(c, sx, sy, cs + 0.6, cs + 0.6);
-      else { const rgb = TILE_RGB[getT(cx * CH + 4, cy * CH + 4)]; g.fillStyle = `rgb(${rgb[0]},${rgb[1]},${rgb[2]})`; g.fillRect(sx, sy, cs + 0.6, cs + 0.6); }
-    }
-  chunkBudget = 0;
-  // vannglitter, fiskeplasser og ting på bakken
-  for (let y = Math.max(0, y0); y <= Math.min(MAP_H - 1, y1); y++)
-    for (let x = Math.max(0, x0); x <= Math.min(MAP_W - 1, x1); x++) {
-      const tt = TILES[y * MAP_W + x];
-      if (tt === T.WATER || tt === T.DEEP) {
-        const h = hash2(x * 3 + 1, y * 7 + 2);
-        if (h < 0.22) {
-          const p = (tsec * 0.35 + h * 9) % 1, a = Math.sin(p * Math.PI) * 0.55;
-          const sx = toSX(x + 0.2 + h * 2.5 % 0.6), sy = toSY(y + 0.3 + (h * 7) % 0.5);
-          g.beginPath(); g.moveTo(sx, sy); g.quadraticCurveTo(sx + Z * 0.12, sy - Z * 0.06 * (1 + p), sx + Z * 0.26, sy);
-          g.lineWidth = Math.max(1, Z * 0.035); g.strokeStyle = `rgba(255,255,255,${a})`; g.stroke();
-        }
-      }
-      const o = OBJ[y * MAP_W + x];
-      if (o && o.t === 'fish') drawFishSpot(g, x, y, toSX(x), toSY(y), Z, tsec);
-    }
-  for (const gi of GITEMS) {
-    if (gi.x < x0 || gi.x > x1 || gi.y < y0 || gi.y > y1) continue;
-    const same = GITEMS.filter(o => o.x === gi.x && o.y === gi.y), k = same.indexOf(gi);
-    if (k > 3) continue;
-    const s = Z * 0.56, sx = toSX(gi.x) + Z * 0.22 + (k % 2) * Z * 0.12, sy = toSY(gi.y) + Z * 0.24 + (k >> 1) * Z * 0.1;
-    ell(g, sx + s / 2, sy + s * 0.85, s * 0.34, s * 0.1, 'rgba(30,0,50,.25)');
-    g.drawImage(iconCanvas(gi.id), sx, sy, s, s);
-    if ((tsec * 0.7 + gi.x * 0.31) % 3 < 0.25) glow(g, sx + s * 0.7, sy + s * 0.25, s * 0.4, '#ffffff', 0.7);
-  }
-  // mål og flagg
-  if (mode === 'play') {
-    if (P.path.length && !P.action) {
-      const [fx, fy] = P.path[P.path.length - 1], sx = toSX(fx) + Z * 0.5, sy = toSY(fy) + Z * 0.8;
-      ln(g, sx, sy, sx, sy - Z * 0.55, Math.max(1.5, Z * 0.04), '#3a1a4a');
-      poly(g, [sx, sy - Z * 0.55, sx + Z * 0.32, sy - Z * 0.44, sx, sy - Z * 0.32], '#ff6b3d');
-    }
-    if (tapMark && t - tapMark.t < 500) {
-      const k = (t - tapMark.t) / 500, sx = toSX(tapMark.x) + Z / 2, sy = toSY(tapMark.y) + Z / 2, r = Z * (0.28 - k * 0.12);
-      g.globalAlpha = 1 - k;
-      ln(g, sx - r, sy - r, sx + r, sy + r, Z * 0.08, tapMark.red ? '#ff3d5a' : '#ffd23f');
-      ln(g, sx + r, sy - r, sx - r, sy + r, Z * 0.08, tapMark.red ? '#ff3d5a' : '#ffd23f');
-      g.globalAlpha = 1;
-    }
-  }
-  // sorterte ting: objekter, klipper og vesener
-  const D = [];
-  for (let y = Math.max(0, y0); y <= Math.min(MAP_H - 1, y1); y++)
-    for (let x = Math.max(0, x0); x <= Math.min(MAP_W - 1, x1); x++) {
-      const i = y * MAP_W + x, o = OBJ[i];
-      if (o && o.t !== 'fish') D.push({ k: y + (FLAT[o.t] ? 0.2 : 1), o, x, y });
-      if (TILES[i] === T.CLIFF) D.push({ k: y + 1, cl: 1, x, y });
-    }
-  if (mode === 'play' || mode === 'title') {
-    for (const e of NPCL) { const r = rpos(e, t); if (r.x >= x0 - 1 && r.x <= x1 && r.y >= y0 && r.y <= y1) D.push({ k: r.y + 1.05, e, r, kind: 'npc' }); }
-    for (const m of MONS) {
-      if (m.dead && !(m.deathAt && t - m.deathAt < 700)) continue;
-      const r = rpos(m, t);
-      if (r.x >= x0 - 1 && r.x <= x1 && r.y >= y0 && r.y <= y1) D.push({ k: r.y + 1.05, e: m, r, kind: 'mon' });
-    }
-  }
-  let pr = null;
-  if (mode === 'play' && !(P.dead && P.deadT <= 1)) { pr = rpos(P, t); D.push({ k: pr.y + 1.06, e: P, r: pr, kind: 'player' }); }
-  D.sort((a, b) => a.k - b.k);
-  for (const d of D) {
-    if (d.o) {
-      const spr = SPR_OK[d.o.t] && !(d.o.t === 'rock' && d.o.k === 'gull') ? objSprite(d.o, d.x, d.y) : null;
-      if (!spr) drawObj(g, d.o, d.x, d.y, toSX(d.x), toSY(d.y), Z, tsec);
-      else if (d.o.t === 'tree' && !depleted(d.o)) {
-        const bx = toSX(d.x) + Z / 2, by = toSY(d.y) + Z * 0.9;
-        g.save(); g.translate(bx, by); g.transform(1, 0, Math.sin(tsec * 1.2 + d.x * 0.9 + d.y * 0.6) * 0.035, 1, 0, 0);
-        g.drawImage(spr, -Z, -Z * 2.9, Z * 2, Z * 3.2); g.restore();
-      } else g.drawImage(spr, toSX(d.x) - Z / 2, toSY(d.y) - Z * 2, Z * 2, Z * 3.2);
-    }
-    else if (d.cl) drawWallLike(g, d.x, d.y, toSX(d.x), toSY(d.y), Z, 0.7, '#8f7cae', '#5d4a7e', 'cliff');
-    else drawEnt(g, d, t);
-  }
-  // partikler
-  if (mode === 'play') ambient(x0, y0, x1, y1, dt);
-  stepParts(dt);
-  for (const p of PARTS) {
-    const a = Math.min(1, p.l / p.m * 2, (p.m - p.l) * 3);
-    glow(g, toSX(p.x), toSY(p.y), p.r * Z * 2.2, p.c, a * 0.9);
-  }
-  // overlegg over vesener: tall, livsstolper og prat
-  for (const d of D) if (d.e) drawOver(g, d, t);
-  // psykedeliske lysflekker og vignett i ett lag med lav oppløsning
-  g.drawImage(atmosphere(t), 0, 0, VW, VH);
-  if (mode === 'play' && P.dead) { g.fillStyle = `rgba(255,250,255,${clamp(1 - (P.deadT - 1) / 4, 0, 0.9)})`; g.fillRect(0, 0, VW, VH); }
-  if (hoverText && mode === 'play' && mouse) {
-    g.font = '800 15px Nunito, sans-serif'; g.textAlign = 'left'; g.lineWidth = 3; g.strokeStyle = 'rgba(20,5,30,.85)';
-    g.strokeText(hoverText, 14, 84); g.fillStyle = '#fff3e0'; g.fillText(hoverText, 14, 84);
-  }
-}
 function viewTarget() {
   if (VW < VH) return panelOpen ? -($('panel').offsetWidth + 8) / 2 : 0;
   const side = 140 + (panelOpen ? $('panel').offsetWidth + 8 : 0);
   return -side / 2 + 20;
-}
-function drawEnt(g, d, t) {
-  const e = d.e, r = d.r, tsec = t / 1000;
-  let fx = toSX(r.x) + Z / 2, fy = toSY(r.y) + Z * 0.86;
-  const st = { face: e.face, walk: r.mv ? r.ph : -1, t: tsec + (e.hx || 0) * 0.37 };
-  if (d.kind === 'player') {
-    Object.assign(st, playerState(t));
-    if (P.dead) g.globalAlpha = 0.5;
-    drawHuman(g, fx, fy, Z, S.look, st);
-    g.globalAlpha = 1;
-    const a = P.action;
-    if (st.act === 'fish' && st._tip && a) {
-      const ex = (toSX(a.x) + Z * 0.5) * DPR, ey = (toSY(a.y) + Z * 0.55) * DPR, [px, py] = st._tip;
-      g.save(); g.setTransform(1, 0, 0, 1, 0, 0);
-      g.beginPath(); g.moveTo(px, py); g.quadraticCurveTo((px + ex) / 2, Math.max(py, ey) + 12 * DPR, ex, ey);
-      g.lineWidth = DPR; g.strokeStyle = 'rgba(255,255,255,.75)'; g.stroke();
-      circ(g, ex, ey + Math.sin(tsec * 4) * 2 * DPR, 3 * DPR, '#ff5fa2');
-      g.restore();
-    }
-    return;
-  }
-  if (d.kind === 'npc') {
-    const nd = e.d;
-    st.float = nd.float;
-    drawHuman(g, fx, fy, Z, nd.look, st);
-    return;
-  }
-  // vesen
-  const md = e.d, sz = md.size || 1;
-  let alpha = 1;
-  if (e.dead) { alpha = clamp(1 - (t - e.deathAt) / 700, 0, 1); fy += (1 - alpha) * Z * 0.15; }
-  if (e.anim === 'atk' && t - e.animT0 < 450 && md.draw !== 'troll') {
-    const k = Math.sin((t - e.animT0) / 450 * Math.PI) * Z * 0.16;
-    const dir = { left: [-1, 0], right: [1, 0], up: [0, -1], down: [0, 1] }[e.face] || [0, 0];
-    fx += dir[0] * k; fy += dir[1] * k;
-    if (md.draw === 'brain') { st.act = 'atk'; st.actT = (t - e.animT0) / 450; }
-  }
-  g.globalAlpha = alpha;
-  if (md.draw === 'troll') {
-    if (e.anim === 'atk' && t - e.animT0 < 600) { st.act = 'atk'; st.actT = (t - e.animT0) / 600; }
-    st.wpn = { kind: 'club' };
-    const u = Z * 1.22;
-    drawHuman(g, fx, fy, u, TROLL, st);
-    for (const s of [-1, 1]) {
-      const mx = fx + s * u * 0.17, my = fy - u * 0.62 - (r.mv ? Math.abs(Math.sin(r.ph * TAU)) * u * 0.035 : 0);
-      fillRR(g, mx - u * 0.025, my - u * 0.06, u * 0.05, u * 0.07, u * 0.02, '#f0e6d0');
-      g.beginPath(); g.arc(mx, my - u * 0.05, u * 0.07, Math.PI, 0); g.fillStyle = s < 0 ? '#ff5fa2' : '#c77dff'; g.fill();
-      circ(g, mx - u * 0.02, my - u * 0.08, u * 0.012, '#fff');
-    }
-  } else drawCreature(g, md.draw, fx, fy, Z * sz, st);
-  g.globalAlpha = 1;
 }
 const MON_H = { rat: 0.45, hen: 0.55, boar: 0.6, eye: 1.05, suit: 1.0, brain: 0.95, troll: 1.15 };
 function entHeight(d) {
   if (d.kind === 'mon') return (MON_H[d.e.d.draw] || 0.9) * (d.e.d.size || 1);
   return d.e.d && d.e.d.float || (d.kind === 'player' && P.levUntil > now()) ? 1.15 : 0.95;
 }
-function drawOver(g, d, t) {
-  const e = d.e, r = d.r, cx = toSX(r.x) + Z / 2, top = toSY(r.y) + Z * 0.86 - entHeight(d) * Z;
+// tall, livsstolper, prat og oppdragsmerker over en figur. cx/top = skjermpunkt over hodet, u = piksler per rute, mid = midt på kroppen
+function wrapText(g, text, maxW) {
+  const words = String(text).split(' '), lines = [];
+  let cur = '';
+  for (const w of words) {
+    const t = cur ? cur + ' ' + w : w;
+    if (cur && g.measureText(t).width > maxW) { lines.push(cur); cur = w; } else cur = t;
+  }
+  if (cur) lines.push(cur);
+  return lines.length ? lines : [''];
+}
+function drawOver(g, d, t, cx, top, u, mid) {
+  const e = d.e;
   // oppdragsmerke
   if (d.kind === 'npc') {
     const mk = questMark(e.id);
     if (mk) {
-      const b = Math.sin(t / 220) * Z * 0.05, y = top - Z * 0.22 + b;
-      g.font = `bold ${Math.round(Z * 0.42)}px Shrikhand, Georgia, serif`; g.textAlign = 'center';
+      const b = Math.sin(t / 220) * u * 0.05, y = top - u * 0.22 + b;
+      g.font = `bold ${Math.round(u * 0.42)}px Shrikhand, Georgia, serif`; g.textAlign = 'center';
       g.lineWidth = 4; g.strokeStyle = '#3a1046'; g.strokeText(mk, cx, y); g.fillStyle = mk === '?' ? '#7dffe0' : '#ffd23f'; g.fillText(mk, cx, y);
     }
   }
-  let y = top - Z * 0.08;
+  let y = top - u * 0.08;
   if (t < e.hpUntil && !(d.kind === 'mon' && e.dead)) {
-    const w = Z * 0.7, h = Math.max(4, Z * 0.09), f = d.kind === 'player' ? S.hp / maxHp() : e.hp / e.d.hp;
+    const w = u * 0.7, h = Math.max(4, u * 0.09), f = d.kind === 'player' ? S.hp / maxHp() : e.hp / e.d.hp;
     g.fillStyle = '#e0245e'; g.fillRect(cx - w / 2, y - h, w, h);
     g.fillStyle = '#4fdc7a'; g.fillRect(cx - w / 2, y - h, w * clamp(f, 0, 1), h);
     y -= h + 4;
   }
   if (e.say && t < e.say.until) {
-    g.font = `800 ${Math.round(clamp(Z * 0.3, 13, 17))}px Nunito, sans-serif`; g.textAlign = 'center';
-    const hw = g.measureText(e.say.text).width / 2 + 6, tx = clamp(cx, hw, Math.max(hw, VW - hw));
-    g.lineWidth = 3.5; g.strokeStyle = 'rgba(20,5,30,.9)'; g.strokeText(e.say.text, tx, y - 2); g.fillStyle = '#ffe066'; g.fillText(e.say.text, tx, y - 2);
+    const fs = Math.round(clamp(u * 0.3, 13, 17)), maxW = Math.min(VW - 16, 380);
+    g.font = `800 ${fs}px Nunito, sans-serif`; g.textAlign = 'center';
+    const sy = e.say, key = fs + ':' + maxW;
+    if (sy._k !== key) { sy._k = key; sy._lines = wrapText(g, sy.text, maxW); sy._w = Math.max(...sy._lines.map(l => g.measureText(l).width)); }
+    const hw = sy._w / 2 + 6, tx = clamp(cx, hw, Math.max(hw, VW - hw));
+    g.lineWidth = 3.5; g.strokeStyle = 'rgba(20,5,30,.9)'; g.fillStyle = '#ffe066';
+    for (let i = sy._lines.length - 1; i >= 0; i--) { const ly = y - 2 - (sy._lines.length - 1 - i) * (fs + 2); g.strokeText(sy._lines[i], tx, ly); g.fillText(sy._lines[i], tx, ly); }
   }
   // treff
   const sp = e.splats;
   for (let i = sp.length - 1; i >= 0; i--) if (t - sp[i].t > 1100) sp.splice(i, 1);
   sp.slice(-4).forEach((s, i) => {
-    const k = (t - s.t) / 1100, R = Z * 0.2, sx = cx + [0, -R * 1.4, R * 1.4, 0][i], sy = toSY(r.y) + Z * 0.86 - entHeight(d) * Z * 0.5 + [0, R * 0.6, R * 0.6, -R * 1.4][i] - k * Z * 0.1;
+    const k = (t - s.t) / 1100, R = u * 0.2, sx = cx + [0, -R * 1.4, R * 1.4, 0][i], sy = mid + [0, R * 0.6, R * 0.6, -R * 1.4][i] - k * u * 0.1;
     g.globalAlpha = k > 0.8 ? (1 - k) * 5 : 1;
     const col = s.v ? '#e0245e' : '#3b6fd0';
     g.beginPath();
@@ -327,6 +151,29 @@ function drawOver(g, d, t) {
     g.fillText(String(s.v), sx, sy + R * 0.4);
     g.globalAlpha = 1;
   });
+}
+// felles skjermeffekter: vignett (bare 3D – 2D har den i stemningslaget), hvit dødsdis og hjelpetekst for mus
+function screenFx(g, t, vig) {
+  if (vig) g.drawImage(getVignette(), 0, 0, VW, VH);
+  if (mode === 'play' && P && P.dead) { g.fillStyle = `rgba(255,250,255,${clamp(1 - (P.deadT - 1) / 4, 0, 0.9)})`; g.fillRect(0, 0, VW, VH); }
+  if (hoverText && mode === 'play' && mouse) {
+    g.font = '800 15px Nunito, sans-serif'; g.textAlign = 'left'; g.lineWidth = 3; g.strokeStyle = 'rgba(20,5,30,.85)';
+    g.strokeText(hoverText, 14, 84); g.fillStyle = '#fff3e0'; g.fillText(hoverText, 14, 84);
+  }
+}
+// bruk grafikkvalgene: 3D eller 2D, kvalitet og dag/natt
+function applyGfx() {
+  R3.enable(GFX.r === '3d');
+  if (!R3.ok) return;
+  R3.dn = GFX.dn;
+  R3.setQuality(GFX.q);
+  mmRot = null;
+  document.body.classList.toggle('g3d', R3.on);
+}
+// tegn verden med valgt visning; 2D tar over hvis WebGL mister konteksten
+function render(t, dt) {
+  if (R3.on && R3.render(t, dt)) return;
+  render2d(t, dt);
 }
 function questMark(id) {
   if (mode !== 'play') return '';
@@ -338,29 +185,6 @@ function questMark(id) {
     case 'ola': return st('fest') === 0 ? '!' : st('fest') === 1 && invCount('reke') >= 5 && invCount('sild') >= 3 ? '?' : '';
   }
   return '';
-}
-// ferdigtegnede objekter (trær, steiner, møbler) – tegnes én gang per zoomnivå
-const SPR_OK = { tree: 1, rock: 1, crate: 1, barrel: 1, table: 1, bench: 1, bush: 1, boulder: 1, pine: 1, grave: 1, tent: 1, hay: 1, scarecrow: 1, sign: 1, booth: 1, counter: 1, fence: 1 };
-const sprCache = new Map();
-let sprScale = 0;
-function objSprite(o, X, Y) {
-  const sc = Math.max(8, Math.round(Z * DPR / 4) * 4);
-  if (sc !== sprScale) { sprCache.clear(); sprScale = sc; }
-  let key = o.t;
-  if (o.t === 'tree') key += o.k + (depleted(o) ? 'd' : '') + ((X * 5 + Y * 3) % 3);
-  else if (o.t === 'rock') key += o.k + (depleted(o) ? 'd' : '');
-  else if (o.t === 'bush') key += X % 3;
-  else if (o.t === 'booth') key += X % 2;
-  else if (o.t === 'fence') { const f = (x, y) => { const q = getO(x, y); return q && q.t === 'fence' ? 1 : 0; }; key += '' + f(X + 1, Y) + f(X, Y + 1) + f(X - 1, Y) + f(X, Y - 1); }
-  let c = sprCache.get(key);
-  if (c) return c;
-  if (sprCache.size > 120) return null;
-  c = document.createElement('canvas'); c.width = sc * 2; c.height = Math.round(sc * 3.2);
-  const g = c.getContext('2d');
-  if (o.t === 'tree' && !depleted(o)) { g.translate(sc, sc * 2.9); drawObj(g, o, X, Y, -sc / 2, -sc * 0.9, sc, 0); }
-  else drawObj(g, o, X, Y, sc / 2, sc * 2, sc, 0);
-  sprCache.set(key, c);
-  return c;
 }
 const _iconCv = {};
 function iconCanvas(id) {
@@ -390,10 +214,14 @@ function buildMinimap() {
   }
   mmBase = c;
 }
+// i 3D roterer minikartet med kameraet, og N-merket (kompasset) viser hvor nord er
+const mmN = $('mm-n');
+let mmRot = null;
 function drawMinimap(t) {
-  const W = mm.width, g = mg;
+  const W = mm.width, g = mg, rot = use3d() ? R3.yaw : 0;
   g.setTransform(1, 0, 0, 1, 0, 0);
   g.fillStyle = '#1a0f2e'; g.fillRect(0, 0, W, W);
+  g.translate(W / 2, W / 2); g.rotate(rot); g.translate(-W / 2, -W / 2);
   const cx = camX, cy = camY;
   const ox2 = W / 2 - cx * MS, oy2 = W / 2 - cy * MS;
   g.drawImage(mmBase, Math.round(ox2), Math.round(oy2));
@@ -405,41 +233,16 @@ function drawMinimap(t) {
     if (P.path.length) { const [fx, fy] = P.path[P.path.length - 1]; dot(fx, fy, '#ff6b3d', 3); }
     g.fillStyle = '#fff'; g.fillRect(W / 2 - 3, W / 2 - 3, 6, 6);
   }
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  if (mmRot !== rot) {
+    mmRot = rot;
+    mmN.style.left = (62 + Math.sin(rot) * 56).toFixed(1) + 'px';
+    mmN.style.top = (62 - Math.cos(rot) * 56).toFixed(1) + 'px';
+  }
 }
+mmN.onclick = () => { if (use3d()) { R3.north(); sfx('click'); } };
 
 /* ---------- valg ---------- */
-const OBJ_H = { tree: 1.05, pine: 1.1, bigshroom: 1.0, deadtree: 0.9, lamp: 0.85, furnace: 0.45, wall: 0.8, scarecrow: 0.6, tent: 0.5, sign: 0.35, well: 0.3, altar: 0.3, grave: 0.3, boulder: 0.15, range: 0.25, booth: 0.1, counter: 0.1 };
-function screenToWorld(px, py) { return [(px - ox) / Z, (py - oy) / Z]; }
-function pick(px, py) {
-  const [wx, wy] = screenToWorld(px, py), tx = Math.floor(wx), ty = Math.floor(wy);
-  let best = null, bestK = -1e9;
-  const t = now();
-  const ents = [];
-  for (const e of NPCL) ents.push({ e, kind: 'npc' });
-  for (const m of MONS) if (!m.dead) ents.push({ e: m, kind: 'mon' });
-  for (const d of ents) {
-    const r = rpos(d.e, t); d.r = r;
-    const sz = d.kind === 'mon' ? d.e.d.size || 1 : 1, h = entHeight(d) + 0.15, w = Math.max(0.42, 0.36 * sz);
-    const cx = r.x + 0.5, base = r.y + 0.95;
-    if (wx >= cx - w && wx <= cx + w && wy <= base && wy >= base - h) {
-      const k = r.y + 1.05 - Math.abs(wx - cx) * 0.01;
-      if (k > bestK) { bestK = k; best = { kind: d.kind, e: d.e }; }
-    }
-  }
-  for (let yy = ty + 1; yy >= ty; yy--) {
-    const o = getO(tx, yy);
-    if (!o) continue;
-    const h = OBJ_H[o.t] || 0;
-    if (wy >= yy - h && wy < yy + 1 && yy + 1 > bestK) { bestK = yy + 1; best = { kind: 'obj', o, x: tx, y: yy }; }
-  }
-  const tg = best || { kind: 'tile' };
-  tg.x = tg.x === undefined ? tx : tg.x; tg.y = tg.y === undefined ? ty : tg.y;
-  if (best && best.kind !== 'obj') { tg.x = tx; tg.y = ty; }
-  if (best && best.kind === 'obj') { tg.wx = tx; tg.wy = ty; }
-  const items = GITEMS.filter(g => g.x === tx && g.y === ty).reverse();
-  if (items.length) tg.items = items;
-  return tg;
-}
 function walkTile(tg) { return tg.kind === 'obj' ? [tg.wx, tg.wy] : [tg.x, tg.y]; }
 function optionsAt(tg) {
   const L = optionsFor(tg, selSlot);
@@ -455,38 +258,47 @@ function doOption(o, tg) {
   o.fn();
   if (o.cls === 'mon' && o.verb === 'Angrep') sfx('click');
 }
+// hva ligger under fingeren? null = himmelen (bare i 3D)
+function pick(px, py) { return use3d() ? R3.pick(px, py) : pick2d(px, py); }
 function worldTap(px, py) {
   if (mode !== 'play' || P.dead) return;
-  const tg = pick(px, py), L = optionsAt(tg);
+  const tg = pick(px, py);
+  if (!tg) return;
+  const L = optionsAt(tg);
   if (L.length) doOption(L[0], tg);
 }
 function worldMenu(px, py) {
   if (mode !== 'play' || P.dead) return;
-  const tg = pick(px, py), L = optionsAt(tg);
+  const tg = pick(px, py);
+  if (!tg) return;
+  const L = optionsAt(tg);
   openMenu(px, py, L.map(o => ({ verb: o.verb, noun: o.noun, cls: o.cls, fn: () => doOption(o, tg) })));
 }
 function updateHover() {
   if (!mouse || mode !== 'play') { hoverText = ''; return; }
-  const tg = pick(mouse.x, mouse.y), L = optionsAt(tg);
+  const tg = pick(mouse.x, mouse.y), L = tg ? optionsAt(tg) : [];
   if (!L.length) { hoverText = ''; return; }
   const n = L.length - 1;
   hoverText = `${L[0].verb}${L[0].noun ? ' ' + L[0].noun : ''}${n > 0 ? ` / ${n} valg til` : ''}`;
 }
 
-/* ---------- berøring på kartet ---------- */
+/* ---------- berøring på kartet ----------
+   trykk = gjør det vanligste, hold = alle valg, dra = snu kameraet (3D), knip = zoom, vri med to fingre = snu (3D) */
 const ptrs = new Map();
-let press = null, pinch = null, swallow = false;
+let press = null, pinch = null, swallow = false, drag = null;
 cv.addEventListener('pointerdown', e => {
   if (ctxOpen()) { closeMenu(); swallow = true; return; }
   try { cv.setPointerCapture(e.pointerId); } catch (err) { /* syntetisk peker */ }
   ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
   if (ptrs.size === 2) {
     const [a, b] = [...ptrs.values()];
-    pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), z: Z };
+    pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), z: Z, dist: R3.dist, ang: Math.atan2(b.y - a.y, b.x - a.x) };
     if (press) { clearTimeout(press.timer); press = null; }
+    drag = null;
     return;
   }
   if (e.button === 2) return;
+  if (e.button === 1) { if (use3d()) drag = { x: e.clientX, y: e.clientY }; return; }
   const p = { x: e.clientX, y: e.clientY, fired: false };
   p.timer = setTimeout(() => { p.fired = true; vibrate(); worldMenu(p.x, p.y); }, 420);
   press = p;
@@ -494,17 +306,29 @@ cv.addEventListener('pointerdown', e => {
 cv.addEventListener('pointermove', e => {
   if (e.pointerType === 'mouse') { mouse = { x: e.clientX, y: e.clientY }; }
   if (!ptrs.has(e.pointerId)) return;
+  const prev = ptrs.get(e.pointerId);
   ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
   if (pinch && ptrs.size >= 2) {
-    const [a, b] = [...ptrs.values()];
-    setZoom(pinch.z * Math.hypot(a.x - b.x, a.y - b.y) / Math.max(20, pinch.d));
+    const [a, b] = [...ptrs.values()], d = Math.max(20, Math.hypot(a.x - b.x, a.y - b.y));
+    if (use3d()) {
+      R3.zoom(pinch.dist * Math.max(20, pinch.d) / d / R3.dist);
+      const ang = Math.atan2(b.y - a.y, b.x - a.x);
+      R3.twist(Math.atan2(Math.sin(ang - pinch.ang), Math.cos(ang - pinch.ang)));
+      pinch.ang = ang;
+    } else setZoom(pinch.z * d / Math.max(20, pinch.d));
     return;
   }
-  if (press && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 14) { clearTimeout(press.timer); press = null; }
+  if (drag) { R3.rotate(e.clientX - prev.x, e.clientY - prev.y); return; }
+  if (press && Math.hypot(e.clientX - press.x, e.clientY - press.y) > (use3d() ? 10 : 14)) {
+    clearTimeout(press.timer);
+    if (use3d() && !press.fired && mode === 'play') { drag = { x: e.clientX, y: e.clientY }; R3.rotate(e.clientX - press.x, e.clientY - press.y); }
+    press = null;
+  }
 });
 function ptrEnd(e, cancel) {
   ptrs.delete(e.pointerId);
   if (ptrs.size < 2) pinch = null;
+  if (!ptrs.size) drag = null;
   if (swallow) { swallow = false; press = null; return; }
   if (!press) return;
   clearTimeout(press.timer);
@@ -520,16 +344,18 @@ cv.addEventListener('contextmenu', e => {
   if (press) { clearTimeout(press.timer); press = null; }
   worldMenu(e.clientX, e.clientY);
 });
-cv.addEventListener('wheel', e => { e.preventDefault(); setZoom(Z * (e.deltaY < 0 ? 1.1 : 0.91)); }, { passive: false });
+cv.addEventListener('wheel', e => { e.preventDefault(); if (use3d()) R3.zoom(e.deltaY < 0 ? 0.9 : 1.11); else setZoom(Z * (e.deltaY < 0 ? 1.1 : 0.91)); }, { passive: false });
 function setZoom(z) { Z = clamp(z, 26, 84); if (S) S.zoom = Z; }
 function vibrate() { try { navigator.vibrate && navigator.vibrate(12); } catch (e) { /* */ } }
-$('zin').onclick = () => setZoom(Z * 1.15);
-$('zout').onclick = () => setZoom(Z / 1.15);
+$('zin').onclick = () => (use3d() ? R3.zoom(1 / 1.15) : setZoom(Z * 1.15));
+$('zout').onclick = () => (use3d() ? R3.zoom(1.15) : setZoom(Z / 1.15));
 mm.addEventListener('pointerdown', e => {
   if (mode !== 'play' || P.dead) return;
   const r = mm.getBoundingClientRect(), k = mm.width / r.width;
-  const px = (e.clientX - r.left) * k - mm.width / 2, py = (e.clientY - r.top) * k - mm.height / 2;
-  if (px * px + py * py > (mm.width / 2) ** 2) return;
+  const qx = (e.clientX - r.left) * k - mm.width / 2, qy = (e.clientY - r.top) * k - mm.height / 2;
+  if (qx * qx + qy * qy > (mm.width / 2) ** 2) return;
+  const rot = use3d() ? R3.yaw : 0, c = Math.cos(rot), sn = Math.sin(rot);
+  const px = qx * c + qy * sn, py = -qx * sn + qy * c;
   const x = Math.floor(camX + px / MS), y = Math.floor(camY + py / MS);
   if (!inMap(x, y)) return;
   closeDialog(); setSel(null);
@@ -716,6 +542,9 @@ function renderMenu() {
   $('menubody').innerHTML = `<div class="row" style="flex-direction:column;align-items:stretch">
     <button class="pill wide" data-m="sound" aria-pressed="${S.sound}">Lydeffekter: ${S.sound ? 'på' : 'av'}</button>
     <button class="pill wide" data-m="music" aria-pressed="${S.music}">Musikk: ${S.music ? 'på' : 'av'}</button>
+    ${R3.ok ? `<button class="pill wide" data-m="gfx" aria-pressed="${GFX.r === '3d'}">Grafikk: ${GFX.r === '3d' ? '3D' : 'klassisk 2D'}</button>` : ''}
+    ${R3.ok && GFX.r === '3d' ? `<button class="pill wide" data-m="q">Kvalitet: ${['lav', 'middels', 'høy'][GFX.q]}</button>
+    <button class="pill wide" data-m="dn" aria-pressed="${GFX.dn}">Dag og natt: ${GFX.dn ? 'på' : 'av'}</button>` : ''}
     <button class="pill wide" data-m="help">Hjelp og kontroller</button>
     <button class="pill wide" data-m="save">Lagre nå</button>
     <button class="pill wide" data-m="about">Om Shpongleland</button>
@@ -729,6 +558,9 @@ $('menubody').addEventListener('click', e => {
   sfx('click');
   if (m === 'sound') S.sound = !S.sound;
   if (m === 'music') { S.music = !S.music; setMusic(S.music); }
+  if (m === 'gfx') { GFX.r = GFX.r === '3d' ? '2d' : '3d'; saveGfx(); applyGfx(); }
+  if (m === 'q') { GFX.q = (GFX.q + 1) % 3; saveGfx(); applyGfx(); }
+  if (m === 'dn') { GFX.dn = !GFX.dn; saveGfx(); applyGfx(); }
   if (m === 'help') showHelp();
   if (m === 'about') showAbout();
   if (m === 'save') { save(); msg('Spillet er lagret.', 'good'); }
@@ -953,6 +785,8 @@ function showHelp() {
       <div class="stat"><span>Alle valg</span><b>Hold inne / høyreklikk</b></div>
       <div class="stat"><span>Bruk en ting på noe</span><b>Velg «Bruk» i sekken, trykk på målet</b></div>
       <div class="stat"><span>Zoom</span><b>Knip, rull eller + / −</b></div>
+      ${use3d() ? `<div class="stat"><span>Snu kameraet</span><b>Dra med fingeren, vri med to fingre eller bruk piltastene</b></div>
+      <div class="stat"><span>Tilbake mot nord</span><b>Trykk på N ved minikartet</b></div>` : ''}
       <div class="stat"><span>Løp</span><b>Trykk på løpe-kulen</b></div>
       <div class="sub">Tips</div>${TIPS.map(t => `<p style="margin:4px 0;font-size:14px">${esc(t)}</p>`).join('')}
       <div class="sub">Lagring</div><p style="margin:4px 0;font-size:14px">Spillet lagres automatisk hvert 15. sekund og når du går ut.</p>`;
@@ -1057,6 +891,7 @@ function startGame(state, fresh) {
   startWorld(state);
   mode = 'play';
   Z = S.zoom || defaultZoom();
+  R3.load(S);
   PARTS.length = 0;
   $('title').classList.add('hidden');
   ['hud', 'side', 'panel', 'chat'].forEach(id => $(id).classList.remove('hidden'));
@@ -1077,8 +912,11 @@ function frame() {
   requestAnimationFrame(frame);
   const t = now(), dt = Math.min(0.1, (t - lastFrame) / 1000 || 0.016);
   // tilpass oppløsningen hvis telefonen sliter
-  if (lastFrame && t - lastFrame > 34) slowFrames++; else slowFrames = Math.max(0, slowFrames - 0.5);
-  if (slowFrames > 90 && DPR_MAX > 1) { DPR_MAX = DPR_MAX > 1.5 ? 1.5 : 1; slowFrames = 0; resize(); }
+  // (3D har sin egen tilpasning av oppløsningen)
+  if (!use3d()) {
+    if (lastFrame && t - lastFrame > 34) slowFrames++; else slowFrames = Math.max(0, slowFrames - 0.5);
+    if (slowFrames > 90 && DPR_MAX > 1) { DPR_MAX = DPR_MAX > 1.5 ? 1.5 : 1; slowFrames = 0; resize(); }
+  }
   lastFrame = t;
   if (mode === 'play') {
     let n = 0;
@@ -1097,8 +935,15 @@ function frame() {
 }
 
 /* ---------- tastatur ---------- */
+// piltaster snur kameraet i 3D, + og − zoomer
+const keysDown = new Set();
+R3.keys = keysDown;
+addEventListener('keyup', e => keysDown.delete(e.key));
+addEventListener('blur', () => keysDown.clear());
 addEventListener('keydown', e => {
   if (e.target.tagName === 'INPUT') return;
+  if (e.key.startsWith('Arrow') && use3d() && mode === 'play' && !modalKind) { keysDown.add(e.key); e.preventDefault(); }
+  if ((e.key === '+' || e.key === '-') && mode === 'play' && !modalKind) $(e.key === '+' ? 'zin' : 'zout').click();
   if (e.key === 'Escape') { if (ctxOpen()) closeMenu(); else if (modalKind) closeModal(); else if (!dlgEl.classList.contains('hidden')) closeDialog(); else if (selSlot !== null) setSel(null); }
   if (mode !== 'play' || modalKind) return;
   const tabs = { 1: 'inv', 2: 'skills', 3: 'equip', 4: 'combat', 5: 'quests', 6: 'menu' };
@@ -1131,6 +976,9 @@ function boot(data) {
     resize();
     genWorld();
     buildMinimap();
+    // 3D når WebGL finnes og spilleren ikke har valgt klassisk 2D
+    if (R3.init($('gl'))) { try { R3.build(); } catch (e) { console.error(e); R3.ok = false; } }
+    applyGfx();
     // pynt for tittelskjermen: folk og vesener på plass
     NPCL = SPAWNS.npcs.map(s => Object.assign(mkEnt(s.x, s.y), { id: s.id, d: NPCS[s.id], hx: s.x, hy: s.y, r: s.r, busy: 0 }));
     MONS = SPAWNS.mons.map(s => Object.assign(mkEnt(s.x, s.y), { k: s.k, d: MONSTERS[s.k], hx: s.x, hy: s.y, r: s.r, hp: MONSTERS[s.k].hp, dead: false }));
