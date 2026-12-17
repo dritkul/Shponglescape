@@ -6,6 +6,8 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.view.View;
 import android.view.WindowManager;
+import android.util.Log;
+import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
@@ -27,6 +29,7 @@ import androidx.webkit.WebViewAssetLoader;
 public class MainActivity extends ComponentActivity {
     private static final String START_URL = "https://appassets.androidplatform.net/assets/www/index.html";
     private WebView web;
+    private WebViewAssetLoader loader;
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
@@ -35,11 +38,31 @@ public class MainActivity extends ComponentActivity {
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
 
-        final WebViewAssetLoader loader = new WebViewAssetLoader.Builder()
+        loader = new WebViewAssetLoader.Builder()
                 .addPathHandler("/assets/", new WebViewAssetLoader.AssetsPathHandler(this))
                 .build();
 
-        web = new WebView(this);
+        web = createWebView();
+        setContentView(web);
+        hideSystemBars();
+
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                if (web == null) { moveTaskToBack(true); return; }
+                web.evaluateJavascript("(window.onAndroidBack && window.onAndroidBack()) ? 1 : 0", result -> {
+                    if (!"1".equals(result)) moveTaskToBack(true);
+                });
+            }
+        });
+
+        if (savedInstanceState != null) web.restoreState(savedInstanceState);
+        else web.loadUrl(START_URL);
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private WebView createWebView() {
+        WebView web = new WebView(this);
         web.setBackgroundColor(Color.rgb(0x1e, 0x0a, 0x2e));
         web.setOverScrollMode(View.OVER_SCROLL_NEVER);
         web.setVerticalScrollBarEnabled(false);
@@ -67,22 +90,23 @@ public class MainActivity extends ComponentActivity {
                 Uri u = request.getUrl();
                 return !"appassets.androidplatform.net".equals(u.getHost());
             }
-        });
 
-        setContentView(web);
-        hideSystemBars();
-
-        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            // Hvis WebView-ens tegneprosess dør (lite minne, GPU-feil), lager vi en ny i stedet for å krasje appen.
+            // Spillet lagrer automatisk, så spilleren mister bare de siste sekundene.
             @Override
-            public void handleOnBackPressed() {
-                web.evaluateJavascript("(window.onAndroidBack && window.onAndroidBack()) ? 1 : 0", result -> {
-                    if (!"1".equals(result)) moveTaskToBack(true);
-                });
+            public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+                Log.w("Shpongleland", "WebView-prosessen stoppet (krasj: " + detail.didCrash() + "), starter på nytt");
+                if (view == MainActivity.this.web) {
+                    WebView fresh = createWebView();
+                    setContentView(fresh);
+                    MainActivity.this.web = fresh;
+                    fresh.loadUrl(START_URL);
+                }
+                view.destroy();
+                return true;
             }
         });
-
-        if (savedInstanceState != null) web.restoreState(savedInstanceState);
-        else web.loadUrl(START_URL);
+        return web;
     }
 
     private void hideSystemBars() {

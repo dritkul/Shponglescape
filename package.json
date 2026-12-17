@@ -1,0 +1,11 @@
+{
+  "name": "shpongleland",
+  "version": "1.1.0",
+  "private": true,
+  "description": "Shpongleland – et uoffisielt fanspill for Android",
+  "scripts": {
+    "check": "for f in app/src/main/assets/www/js/*.js; do node --check \"$f\" || exit 1; done",
+    "test": "node --test tests/*.test.js"
+  },
+  "engines": { "node": ">=20" }
+}
