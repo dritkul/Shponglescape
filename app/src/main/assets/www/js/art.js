@@ -606,7 +606,7 @@ function drawHuman(g, fx, fy, u, L, st) {
     g.lineWidth = u * 0.03; g.strokeStyle = st.shield.d; g.stroke();
     circ(g, sx, sy, u * 0.045, '#ffd23f');
   };
-  const drawCape = () => { if (!L.cape) return; poly(g, [fx - torsoW * 0.55, shY, fx + torsoW * 0.55, shY, fx + torsoW * 0.75 + Math.sin(t * 2) * u * 0.02, y0 - u * 0.05, fx - torsoW * 0.75, y0 - u * 0.05], L.cape); };
+  const drawCape = () => { if (!L.cape) return; if (L.capeGlow) glow(g, fx, (shY + y0) / 2, torsoW * 1.3, L.cape, 0.35 + 0.15 * Math.sin(t * 2.5)); poly(g, [fx - torsoW * 0.55, shY, fx + torsoW * 0.55, shY, fx + torsoW * 0.75 + Math.sin(t * 2) * u * 0.02, y0 - u * 0.05, fx - torsoW * 0.75, y0 - u * 0.05], L.cape); };
   // behind body
   if (!back) drawCape();
   if (back) { drawWpnArm(); }
@@ -958,6 +958,21 @@ function drawIcon(g, ic, S) {
       g.beginPath(); g.moveTo(S * 0.3, S * 0.15); g.lineTo(S * 0.7, S * 0.15); g.lineTo(S * 0.88, S * 0.3); g.lineTo(S * 0.78, S * 0.48); g.lineTo(S * 0.7, S * 0.42); g.lineTo(S * 0.7, S * 0.86); g.lineTo(S * 0.3, S * 0.86); g.lineTo(S * 0.3, S * 0.42); g.lineTo(S * 0.22, S * 0.48); g.lineTo(S * 0.12, S * 0.3); g.closePath(); strokeFill(c);
       for (let i = 0; i < 3; i++) ln(g, S * 0.32, S * (0.45 + i * 0.13), S * 0.68, S * (0.45 + i * 0.13), S * 0.025, d);
       g.beginPath(); g.moveTo(S * 0.4, S * 0.15); g.lineTo(m, S * 0.28); g.lineTo(S * 0.6, S * 0.15); g.lineWidth = S * 0.03; g.strokeStyle = d; g.stroke();
+      break;
+    case 'cape': {
+      if (ic.glow) glow(g, m, m, S * 0.46, c, 0.55);
+      g.beginPath(); g.moveTo(S * 0.34, S * 0.14); g.lineTo(S * 0.66, S * 0.14); g.quadraticCurveTo(S * 0.86, S * 0.5, S * 0.84, S * 0.88);
+      g.quadraticCurveTo(m, S * 0.8, S * 0.16, S * 0.88); g.quadraticCurveTo(S * 0.14, S * 0.5, S * 0.34, S * 0.14); g.closePath(); strokeFill(c);
+      for (let i = 0; i < 3; i++) ln(g, S * (0.38 + i * 0.12), S * 0.3, S * (0.3 + i * 0.2), S * 0.8, S * 0.025, d);
+      iconOutline(g, S); rr(g, S * 0.3, S * 0.1, S * 0.4, S * 0.09, S * 0.04); strokeFill(d);
+      break;
+    }
+    case 'amulet':
+      g.beginPath(); g.moveTo(S * 0.2, S * 0.1); g.quadraticCurveTo(m, S * 0.74, S * 0.8, S * 0.1); g.lineWidth = S * 0.05; g.strokeStyle = '#ffd23f'; g.stroke();
+      glow(g, m, S * 0.62, S * 0.32, c, 0.7); iconOutline(g, S);
+      g.beginPath(); g.arc(m, S * 0.62, S * 0.18, 0, TAU); strokeFill('#ffd23f');
+      g.beginPath(); g.moveTo(m - S * 0.13, S * 0.62); g.quadraticCurveTo(m, S * 0.5, m + S * 0.13, S * 0.62); g.quadraticCurveTo(m, S * 0.74, m - S * 0.13, S * 0.62); strokeFill('#fff4fb');
+      circ(g, m, S * 0.62, S * 0.06, c); circ(g, m, S * 0.62, S * 0.028, '#1a0a2a');
       break;
     case 'fist':
       rr(g, S * 0.25, S * 0.3, S * 0.5, S * 0.42, S * 0.12); strokeFill('#f0c09a');

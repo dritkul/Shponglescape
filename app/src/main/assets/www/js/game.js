@@ -5,7 +5,7 @@ let S = null, P = null;
 let MONS = [], NPCL = [], GITEMS = [], FIRES = [];
 let tickNo = 0, lastTickAt = 0;
 const DONE = 9;
-const SAVE_KEY = 'shpongleland.save.v1';
+const SAVE_KEY = 'shpongleland.save.v1', BACKUP_KEY = 'shpongleland.save.bak', SAVE_VERSION = 2;
 const noop = () => {};
 const UI = {
   msg: noop, inv: noop, equip: noop, skills: noop, hud: noop, xpDrop: noop, levelUp: noop, sfx: noop, openBank: noop, openShop: noop,
@@ -26,22 +26,30 @@ function newState(name, look) {
   SKILLS.forEach(s => (xp[s.id] = 0));
   xp.hitpoints = XP_TABLE[10];
   const st = {
-    v: 1, name, look, x: SPAWN.x, y: SPAWN.y, inv: new Array(28).fill(null),
-    equip: { head: null, weapon: 'tresverd', body: null, shield: null }, bank: {}, xp, hp: 10, run: 100, runOn: false,
-    quests: {}, style: 0, autoRet: true, sound: true, music: true, played: 0, kills: {}, tut: 0, zoom: 0,
+    v: SAVE_VERSION, name, look, x: SPAWN.x, y: SPAWN.y, inv: new Array(28).fill(null),
+    equip: { head: null, weapon: 'tresverd', body: null, shield: null, cape: null, neck: null }, bank: {}, xp, hp: 10, run: 100, runOn: false,
+    quests: {}, style: 0, autoRet: true, sound: true, music: true, played: 0, kills: {}, tut: 0, zoom: 0, volMus: 0.6, volSfx: 0.6,
   };
   const add = (id, n) => { const it = ITEMS[id]; if (it.stack) st.inv[st.inv.indexOf(null)] = { id, n }; else for (let i = 0; i < n; i++) st.inv[st.inv.indexOf(null)] = { id, n: 1 }; };
   add('bronse_oks', 1); add('bronse_hakke', 1); add('garn', 1); add('fyrstaal', 1); add('te', 2); add('mynter', 25);
   return st;
 }
+// lagringer fra eldre versjoner oppgraderes her, ett steg om gangen
+const MIGRATE = {
+  1: s => { s.equip = Object.assign({ cape: null, neck: null }, s.equip); s.volMus = 0.6; s.volSfx = 0.6; },
+};
 function fixState(s) {
   if (!s || typeof s !== 'object' || !s.xp || !Array.isArray(s.inv)) return null;
+  let v = Number.isInteger(s.v) ? s.v : 1;
+  if (v > SAVE_VERSION) return null; // fra en nyere versjon av spillet
+  while (v < SAVE_VERSION) { if (MIGRATE[v]) MIGRATE[v](s); v++; }
+  s.v = SAVE_VERSION;
   SKILLS.forEach(k => { if (typeof s.xp[k.id] !== 'number') s.xp[k.id] = k.id === 'hitpoints' ? XP_TABLE[10] : 0; });
   s.inv = s.inv.slice(0, 28).map(x => (x && ITEMS[x.id] && x.n > 0 ? x : null));
   while (s.inv.length < 28) s.inv.push(null);
   s.bank = s.bank || {};
   for (const k in s.bank) if (!ITEMS[k] || !(s.bank[k] > 0)) delete s.bank[k];
-  s.equip = Object.assign({ head: null, weapon: null, body: null, shield: null }, s.equip || {});
+  s.equip = Object.assign({ head: null, weapon: null, body: null, shield: null, cape: null, neck: null }, s.equip || {});
   for (const k in s.equip) if (s.equip[k] && !ITEMS[s.equip[k]]) s.equip[k] = null;
   s.quests = s.quests || {}; s.kills = s.kills || {};
   s.look = Object.assign({ skin: '#e2b08a', hair: '#2b1d14', style: 'short', shirt: '#7a3fbf', pants: '#2e1f4a' }, s.look || {});
@@ -50,13 +58,25 @@ function fixState(s) {
   if (typeof s.run !== 'number') s.run = 100;
   ['sound', 'music', 'autoRet'].forEach(k => { if (typeof s[k] !== 'boolean') s[k] = true; });
   s.style = [0, 1, 2].includes(s.style) ? s.style : 0;
+  for (const k of ['volMus', 'volSfx']) s[k] = typeof s[k] === 'number' && s[k] >= 0 && s[k] <= 1 ? s[k] : 0.6;
+  if (!Number.isFinite(s.played) || s.played < 0) s.played = 0;
   if (!walkable(s.x, s.y)) { s.x = SPAWN.x; s.y = SPAWN.y; }
   return s;
 }
 function serialize() { if (P) { S.x = P.x; S.y = P.y; } return JSON.parse(JSON.stringify(S)); }
-function save() { if (!S || !P) return; try { localStorage.setItem(SAVE_KEY, JSON.stringify(serialize())); } catch (e) { /* lagring utilgjengelig */ } }
-function loadSaved() { try { const s = localStorage.getItem(SAVE_KEY); return s ? fixState(JSON.parse(s)) : null; } catch (e) { return null; } }
-function wipeSave() { try { localStorage.removeItem(SAVE_KEY); } catch (e) { /* */ } }
+let saveN = 0;
+function save() {
+  if (!S || !P) return;
+  try {
+    const str = JSON.stringify(serialize());
+    localStorage.setItem(SAVE_KEY, str);
+    // en ekstra kopi av og til, i tilfelle hovedlagringen blir ødelagt
+    if (saveN++ % 6 === 0) localStorage.setItem(BACKUP_KEY, str);
+  } catch (e) { /* lagring utilgjengelig */ }
+}
+function readSave(key) { try { const s = localStorage.getItem(key); return s ? fixState(JSON.parse(s)) : null; } catch (e) { return null; } }
+function loadSaved() { return readSave(SAVE_KEY) || readSave(BACKUP_KEY); }
+function wipeSave() { try { localStorage.removeItem(SAVE_KEY); localStorage.removeItem(BACKUP_KEY); } catch (e) { /* */ } }
 
 function startWorld(state) {
   S = state;
@@ -355,7 +375,7 @@ function killMon(m) {
   UI.sfx('die');
   for (const [id, a, b, ch] of m.d.drops) if (Math.random() < ch) dropGround(id, rint(a, b), m.x, m.y);
   S.kills[m.k] = (S.kills[m.k] || 0) + 1;
-  questKill(m.k);
+  questKill(m.k, m);
   if (P.action && P.action.m === m) stopAction();
 }
 function playerDie() {
@@ -739,6 +759,12 @@ function bankDeposit(i, n) {
   invRemove(id, n);
   S.bank[id] = (S.bank[id] || 0) + n;
 }
+function bankDepositWorn() {
+  let n = 0;
+  for (const k in S.equip) { const id = S.equip[k]; if (!id) continue; S.bank[id] = (S.bank[id] || 0) + 1; S.equip[k] = null; n++; }
+  if (n) { UI.equip(); UI.sfx('equip'); }
+  return n;
+}
 function bankDepositAll() { for (let i = 0; i < 28; i++) if (S.inv[i]) bankDeposit(i, S.inv[i].n * 28); UI.sfx('coin'); }
 function bankWithdraw(id, n) {
   const have = S.bank[id] || 0;
@@ -750,7 +776,11 @@ function bankWithdraw(id, n) {
   if (S.bank[id] <= 0) delete S.bank[id];
   if (got < n) msg('Sekken din er full.');
 }
-const sellPrice = id => Math.max(id === 'mynter' ? 0 : 1, Math.floor(ITEMS[id].value * 0.4));
+let curShop = 'handel';
+const sellPrice = id => {
+  const sh = SHOPS[curShop], k = sh && sh.pays && sh.pays.includes(id) ? 0.6 : 0.4;
+  return ITEMS[id].quest ? 0 : Math.max(id === 'mynter' ? 0 : 1, Math.floor(ITEMS[id].value * k));
+};
 function shopBuy(id, n) {
   const it = ITEMS[id], price = it.value;
   let bought = 0;
@@ -764,6 +794,7 @@ function shopBuy(id, n) {
 function shopSell(i, n) {
   const s = S.inv[i];
   if (!s || s.id === 'mynter') return;
+  if (ITEMS[s.id].quest) return msg('Den er for viktig til å selges.');
   const id = s.id, cnt = Math.min(n, invCount(id)), p = sellPrice(id);
   invRemove(id, cnt);
   invAdd('mynter', p * cnt);
@@ -773,7 +804,13 @@ function shopSell(i, n) {
 /* ---------- oppdrag ---------- */
 function qs(id) { return S.quests[id] || (S.quests[id] = { stage: 0, n: 0 }); }
 function questPoints() { return QUESTS.reduce((a, q) => a + (qs(q.id).stage === DONE ? q.qp : 0), 0); }
-function questKill(k) {
+function questKill(k, m) {
+  const dq = qs('damp');
+  if (k === 'draug' && dq.stage === 1 && invCount('dampessens') < 3) {
+    if (!invAdd('dampessens', 1)) dropGround('dampessens', 1, m ? m.x : P.x, m ? m.y : P.y, 400);
+    msg(`Lysdrakten løser seg opp i damp og etterlater en dampessens (${Math.min(3, invCount('dampessens'))}/3).`, 'quest');
+    UI.quests();
+  }
   const q = qs('rotter');
   if (k === 'rotte' && q.stage === 1) {
     q.n = (q.n || 0) + 1;
@@ -792,6 +829,8 @@ function questJournal(id) {
     case 'rotter': return q.stage === 1 ? `Ta sporerottene i Karis låve: ${Math.min(q.n || 0, 5)}/5.` : 'Gå tilbake til Kari på Dorset-gården.';
     case 'smed': return 'Smelt en bronsebarre (kobbermalm + tinnmalm) og smi en bronsedolk. Vis den til Haldor.';
     case 'fest': return `Ola trenger 5 kosmoreker (har ${invCount('reke')}) og 3 regnbuesild (har ${invCount('sild')}) – stekte.`;
+    case 'damp': return invCount('dampessens') >= 3 ? 'Gå tilbake til Dagny ved gravlunden med de tre dampessensene.' : `Beseir lysdrakter på Dampryktenes gravlund og samle dampessens: ${invCount('dampessens')}/3. De er nivå 38 og angriper uoppfordret.`;
+    case 'oye': return `Vera trenger 3 periskoplinser (har ${invCount('linse')}) og 1 jernbarre (har ${invCount('jernbarre')}). Periskopvesenene på Stjernefjellet slipper linser.`;
     case 'jotun': return q.stage === 1 ? 'Vekk Hjernen i fisketanken på Sannhetens guddommelige topp i nordøst.' : 'Gå tilbake til Lumi på torget.';
   }
   return '';
@@ -936,7 +975,48 @@ function talk(e) {
           ['f', () => { invRemove('reke', 5); invRemove('sild', 3); completeQuest('fest', giveRewards([{ item: 'fluestang', n: 1 }, { item: 'fjaer', n: 40 }, { xp: 'fishing', n: 350 }, { xp: 'cooking', n: 350 }])); }],
         ];
         else steps = [['n', `Jeg trenger fortsatt ${Math.max(0, 5 - r)} kosmoreker og ${Math.max(0, 3 - s)} regnbuesild – stekte!`]];
-      } else steps = [['n', 'Hurra-shpongle! Har du prøvd fluefiske i elva ennå?']];
+      } else steps = [
+        ['n', 'Hurra-shpongle! Har du prøvd fluefiske i elva ennå?'],
+        ['o', [['La meg se fiskeutstyret ditt.', () => UI.openShop('fiske')], ['Ha det.', null]]],
+      ];
+      break;
+    }
+    case 'dagny': {
+      const q = qs('damp');
+      if (q.stage === 0) steps = [
+        ['n', 'Pst! Kom ikke nærmere gravlunden uten grunn. Har du hørt dampryktene?'],
+        ['n', 'De er sanne, alle sammen. Rykter som ingen tror på, fordamper – og dampen samler seg her og blir til lysdrakter.'],
+        ['n', 'Usynlige menn i lysende drakter. De vandrer mellom gravene og hvisker ting som nesten er sanne.'],
+        ['o', [['Jeg skal stoppe dem.', () => { q.stage = 1; UI.quests(); return chain(id, [['n', 'Modig! Når en lysdrakt løser seg opp, blir det igjen en dampessens. Gi meg tre, så kan jeg veve noe fint av dem.'], ['n', 'Men pass deg: de er nivå 38 og angriper alle som kommer for nær. Ta med mat.']]); }], ['Jeg tror ikke på rykter.', null]]],
+      ];
+      else if (q.stage === 1) {
+        if (invCount('dampessens') >= 3) steps = [
+          ['m', 'Jeg har tre dampessenser.'],
+          ['n', 'Hør hvordan de hvisker … Gi dem hit. Jeg vever dem til en kappe – et rykte du kan ha på deg.'],
+          ['f', () => { invRemove('dampessens', 3); completeQuest('damp', giveRewards([{ item: 'dampkappe', n: 1 }, { item: 'mynter', n: 500 }, { xp: 'defence', n: 2500 }, { xp: 'prayer', n: 1000 }])); }],
+        ];
+        else steps = [['n', `Du har ${invCount('dampessens')} av 3 dampessenser. Lysdraktene vandrer mellom gravene rett sør for meg.`]];
+      } else steps = [['n', 'Dampkappa kler deg. Folk vil snakke om deg – og nå vet du hva det kan føre til.']];
+      break;
+    }
+    case 'vera': {
+      const q = qs('oye');
+      const L = invCount('linse'), J = invCount('jernbarre');
+      if (q.stage === 0) steps = [
+        ['n', 'Velkommen til Bevissthetsmuseet! Se deg gjerne om, men ikke stirr for lenge på alteret.'],
+        ['n', 'Vår viktigste montre står tom. Den skulle romme Det tredje øyet – et smykke som lar deg se det andre bare drømmer om.'],
+        ['n', 'Periskopvesenene på Stjernefjellet har linser som ser rett inn i bevisstheten. Tre slike linser og en jernbarre til innfatningen, så kan jeg lage det.'],
+        ['o', [['Jeg skaffer linsene.', () => { q.stage = 1; UI.quests(); return chain(id, [['n', 'Fantastisk! Periskopvesenene er nivå 24 og angriper uoppfordret. Jernbarre smelter du av jernmalm i Molekylsmia.']]); }], ['Kanskje senere.', null]]],
+      ];
+      else if (q.stage === 1) {
+        if (L >= 3 && J >= 1) steps = [
+          ['m', 'Her er tre periskoplinser og en jernbarre.'],
+          ['n', 'Se på dem – de ser tilbake! Et øyeblikk … slik, ja. Det tredje øyet er åpent.'],
+          ['n', 'Museet får en kopi. Originalen er din: den passer best rundt halsen til den som skaffet linsene.'],
+          ['f', () => { invRemove('linse', 3); invRemove('jernbarre', 1); completeQuest('oye', giveRewards([{ item: 'tredje_oye', n: 1 }, { item: 'mynter', n: 300 }, { xp: 'prayer', n: 1500 }, { xp: 'smithing', n: 500 }])); }],
+        ];
+        else steps = [['n', `Jeg trenger fortsatt ${Math.max(0, 3 - L)} periskoplinser og ${Math.max(0, 1 - J)} jernbarre.`]];
+      } else steps = [['n', 'Kopien av Det tredje øyet trekker mange besøkende. Noen påstår at den blunker.']];
       break;
     }
     case 'floyte':

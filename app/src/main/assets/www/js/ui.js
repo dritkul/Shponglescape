@@ -61,6 +61,16 @@ function gearVis(id) {
   const ic = ITEMS[id].icon;
   return { kind: ic.k, c: ic.c || '#c08a58', d: ic.d || '#5a3a2a', glow: ic.glow };
 }
+// spillerens utseende inkludert kappe og amulett
+let _pl = null, _plKey = '';
+function playerLook() {
+  const c = S.equip.cape, n = S.equip.neck, key = c + '|' + n + '|' + JSON.stringify(S.look);
+  if (key !== _plKey) {
+    _plKey = key; _pl = Object.assign({}, S.look);
+    for (const id of [c, n]) if (id && ITEMS[id].wear) Object.assign(_pl, ITEMS[id].wear);
+  }
+  return _pl;
+}
 function playerState(t) {
   const st = { face: P.face, t: t / 1000, helm: gearVis(S.equip.head), shield: gearVis(S.equip.shield), body: gearVis(S.equip.body), wpn: gearVis(S.equip.weapon) };
   if (st.wpn && !['sword', 'dagger', 'axe', 'pick'].includes(st.wpn.kind)) st.wpn = null;
@@ -171,8 +181,15 @@ function applyGfx() {
   document.body.classList.toggle('g3d', R3.on);
 }
 // tegn verden med valgt visning; 2D tar over hvis WebGL mister konteksten
+let r3Err = 0;
 function render(t, dt) {
-  if (R3.on && R3.render(t, dt)) return;
+  if (R3.on) {
+    try { if (R3.render(t, dt)) { r3Err = 0; return; } } catch (e) {
+      console.error(e);
+      // gjentatte feil i 3D-visningen: bytt til 2D i stedet for å vise et frosset bilde
+      if (++r3Err > 20) { GFX.r = '2d'; applyGfx(); r3Err = 0; if (S) msg('3D-grafikken støtte på et problem. Bytter til klassisk 2D.', 'bad'); }
+    }
+  }
   render2d(t, dt);
 }
 function questMark(id) {
@@ -183,6 +200,8 @@ function questMark(id) {
     case 'kari': return st('rotter') === 0 ? '!' : st('rotter') === 2 ? '?' : '';
     case 'haldor': return st('smed') === 0 ? '!' : st('smed') === 1 && invCount('bronse_dolk') ? '?' : '';
     case 'ola': return st('fest') === 0 ? '!' : st('fest') === 1 && invCount('reke') >= 5 && invCount('sild') >= 3 ? '?' : '';
+    case 'dagny': return st('damp') === 0 ? '!' : st('damp') === 1 && invCount('dampessens') >= 3 ? '?' : '';
+    case 'vera': return st('oye') === 0 ? '!' : st('oye') === 1 && invCount('linse') >= 3 && invCount('jernbarre') >= 1 ? '?' : '';
   }
   return '';
 }
@@ -489,8 +508,8 @@ function renderSkills() {
 $('sklist').addEventListener('click', e => { const b = e.target.closest('[data-s]'); if (!b) return; skSel = skSel === b.dataset.s ? null : b.dataset.s; renderSkills(); });
 
 /* ---------- utstyr ---------- */
-const EQ = [null, 'head', null, 'weapon', 'body', 'shield'];
-const EQ_N = { head: 'Hode', weapon: 'Våpen', body: 'Kropp', shield: 'Skjold' };
+const EQ = ['cape', 'head', 'neck', 'weapon', 'body', 'shield'];
+const EQ_N = { head: 'Hode', weapon: 'Våpen', body: 'Kropp', shield: 'Skjold', cape: 'Kappe', neck: 'Hals' };
 function renderEquip() {
   if (!S) return;
   $('eqgrid').innerHTML = EQ.map(k => {
@@ -542,14 +561,68 @@ function renderMenu() {
   $('menubody').innerHTML = `<div class="row" style="flex-direction:column;align-items:stretch">
     <button class="pill wide" data-m="sound" aria-pressed="${S.sound}">Lydeffekter: ${S.sound ? 'på' : 'av'}</button>
     <button class="pill wide" data-m="music" aria-pressed="${S.music}">Musikk: ${S.music ? 'på' : 'av'}</button>
+    <label class="vol"><span>Musikk</span><input type="range" min="0" max="100" step="5" data-vol="volMus" value="${Math.round(S.volMus * 100)}" aria-label="Musikkvolum"></label>
+    <label class="vol"><span>Effekter</span><input type="range" min="0" max="100" step="5" data-vol="volSfx" value="${Math.round(S.volSfx * 100)}" aria-label="Volum for lydeffekter"></label>
     ${R3.ok ? `<button class="pill wide" data-m="gfx" aria-pressed="${GFX.r === '3d'}">Grafikk: ${GFX.r === '3d' ? '3D' : 'klassisk 2D'}</button>` : ''}
     ${R3.ok && GFX.r === '3d' ? `<button class="pill wide" data-m="q">Kvalitet: ${['lav', 'middels', 'høy'][GFX.q]}</button>
     <button class="pill wide" data-m="dn" aria-pressed="${GFX.dn}">Dag og natt: ${GFX.dn ? 'på' : 'av'}</button>` : ''}
     <button class="pill wide" data-m="help">Hjelp og kontroller</button>
     <button class="pill wide" data-m="save">Lagre nå</button>
+    <button class="pill wide" data-m="export">Eksporter lagring …</button>
+    <button class="pill wide" data-m="import">Importer lagring …</button>
+    ${S.tutHide ? '<button class="pill wide" data-m="tut">Vis veiledningen igjen</button>' : ''}
     <button class="pill wide" data-m="about">Om Shpongleland</button>
     <button class="pill wide" data-m="new">Ny karakter …</button></div>
     <div class="info">${esc(S.name)} · spilletid ${Math.floor(mins / 60)} t ${mins % 60} min · ${fmt(Object.values(S.kills).reduce((a, b) => a + b, 0))} vesener beseiret</div>`;
+}
+$('menubody').addEventListener('input', e => {
+  const k = e.target.dataset && e.target.dataset.vol;
+  if (!k || !S) return;
+  S[k] = clamp(+e.target.value / 100, 0, 1);
+  applyVolumes();
+});
+$('menubody').addEventListener('change', e => { if (e.target.dataset && e.target.dataset.vol === 'volSfx') sfx('coin'); });
+/* ---------- eksport og import av lagring ---------- */
+const EXP_TAG = 'SHPL2:';
+function exportString() {
+  const json = JSON.stringify(serialize());
+  return EXP_TAG + btoa(unescape(encodeURIComponent(json)));
+}
+function parseExport(str) {
+  str = String(str || '').trim().replace(/\s+/g, '');
+  if (!str.startsWith(EXP_TAG)) return null;
+  try { return fixState(JSON.parse(decodeURIComponent(escape(atob(str.slice(EXP_TAG.length)))))); } catch (e) { return null; }
+}
+function showExport() {
+  save();
+  const code = exportString();
+  openModal('Eksporter lagring', 'export', () => {
+    mBody.innerHTML = `<p style="margin:0 0 8px">Ta vare på denne koden for å flytte karakteren til en annen enhet eller ta sikkerhetskopi.</p>
+      <textarea class="ta" id="exp" readonly>${esc(code)}</textarea>
+      <div class="row" style="margin-top:10px"><button class="btn" id="excopy">Kopier</button><button class="btn alt" id="exclose">Lukk</button></div>`;
+    const ta = $('exp');
+    $('excopy').onclick = () => {
+      const done = () => msg('Lagringskoden er kopiert.', 'good');
+      ta.focus(); ta.select();
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(code).then(done, () => { try { document.execCommand('copy'); done(); } catch (e) { msg('Kunne ikke kopiere. Merk teksten og kopier den selv.', 'bad'); } });
+      else { try { document.execCommand('copy'); done(); } catch (e) { msg('Kunne ikke kopiere. Merk teksten og kopier den selv.', 'bad'); } }
+    };
+    $('exclose').onclick = closeModal;
+  });
+}
+function showImport() {
+  openModal('Importer lagring', 'import', () => {
+    mBody.innerHTML = `<p style="margin:0 0 8px">Lim inn en lagringskode. Karakteren du spiller med nå, blir erstattet.</p>
+      <textarea class="ta" id="imp" placeholder="SHPL2:…" spellcheck="false" autocapitalize="off"></textarea>
+      <div class="row" style="margin-top:10px"><button class="btn" id="imgo">Last inn</button><button class="btn alt" id="imclose">Avbryt</button></div>`;
+    $('imgo').onclick = () => {
+      const st = parseExport($('imp').value);
+      if (!st) { msg('Koden er ugyldig eller skadet.', 'bad'); sfx('miss'); return; }
+      closeModal();
+      confirmBox('Bytte karakter?', `Vil du laste inn ${st.name}? Karakteren du spiller med nå, blir erstattet.`, 'Last inn', () => { UI.closeAll(); startGame(st, false); msg(`${st.name} er lastet inn.`, 'good'); });
+    };
+    $('imclose').onclick = closeModal;
+  });
 }
 $('menubody').addEventListener('click', e => {
   const b = e.target.closest('[data-m]');
@@ -564,6 +637,9 @@ $('menubody').addEventListener('click', e => {
   if (m === 'help') showHelp();
   if (m === 'about') showAbout();
   if (m === 'save') { save(); msg('Spillet er lagret.', 'good'); }
+  if (m === 'export') return showExport();
+  if (m === 'import') return showImport();
+  if (m === 'tut') { S.tutHide = false; renderTrack(); }
   if (m === 'new') { confirmBox('Ny karakter?', 'Dette sletter karakteren din for godt. Alt i Rom 23 forsvinner også.', 'Slett og start på nytt', () => { wipeSave(); hotSave = null; setMusic(false); UI.closeAll(); showTitle(null); }); return; }
   renderMenu();
 });
@@ -595,11 +671,43 @@ function renderHud() {
   setText('run-v', String(Math.floor(S.run))); setStyle('run-fill', 'height', S.run.toFixed(1) + '%');
   $('orb-run').classList.toggle('on', S.runOn);
   const loc = placeName(P.x, P.y);
-  if (hudCache.loc !== loc) { hudCache.loc = loc; $('loc').firstChild.textContent = loc; }
+  if (hudCache.loc !== loc) { hudCache.loc = loc; $('loc').firstChild.textContent = loc; setRegion(loc); }
+  renderTrack();
   setText('cb', 'Kampnivå ' + combatLevel());
 }
 $('orb-run').onclick = () => { if (!S) return; S.runOn = !S.runOn; renderHud(); sfx('click'); };
 $('orb-hp').onclick = () => { if (!S) return; msg(`Helse: ${S.hp} av ${maxHp()}. Spis mat for å få tilbake helse.`, 'dim'); };
+
+/* ---------- veiledning for nye spillere ---------- */
+const TUT = [
+  [() => S.tut, 'Snakk med Lumi på torget', 'Hun har et gult utropstegn over hodet.'],
+  [() => S.xp.woodcutting > 0, 'Hogg et spiraltre', 'Trykk på et tre. Øksa ligger i sekken din.'],
+  [() => S.xp.firemaking > 0, 'Tenn et bål', 'Trykk på fyrstålet i sekken, og så på veden.'],
+  [() => S.xp.fishing > 0, 'Fang kosmoreker', 'Bruk garnet på fiskeplassen ved brygga i vest.'],
+  [() => S.xp.cooking > 0, 'Stek maten', 'Trykk på rå mat og så på et bål eller komfyren i kjøkkenet.'],
+  [() => QUESTS.some(q => qs(q.id).stage > 0), 'Start et oppdrag', '«Oppdrag»-fanen viser hvem som trenger hjelp.'],
+];
+let trackKey = '';
+function renderTrack() {
+  const el = $('track');
+  if (!S || mode !== 'play' || S.tutDone || S.tutHide) { if (trackKey !== 'off') { trackKey = 'off'; el.classList.add('hidden'); } return; }
+  const i = TUT.findIndex(([ok]) => !ok());
+  if (i < 0) {
+    S.tutDone = 1; trackKey = '';
+    msg('Veiledningen er fullført! Nå er Shpongleland ditt å utforske.', 'quest'); sfx('quest');
+    return renderTrack();
+  }
+  const key = 'k' + i;
+  if (key === trackKey) return;
+  if (trackKey.startsWith('k') && i > +trackKey.slice(1)) sfx('flute');
+  trackKey = key;
+  el.innerHTML = `<b>Veiledning ${i + 1}/${TUT.length}</b>${esc(TUT[i][1])}<br><span>${esc(TUT[i][2])}</span>`;
+  el.classList.remove('hidden');
+}
+$('track').onclick = () => {
+  if (!S) return;
+  openMenu(innerWidth / 2, 120, [{ verb: 'Skjul veiledningen', noun: '', cls: 'walk', fn: () => { S.tutHide = true; renderTrack(); msg('Du kan vise veiledningen igjen fra menyen.', 'dim'); } }, { verb: 'Avbryt', noun: '', cls: 'walk', fn: noop }], 'Veiledning');
+};
 
 /* ---------- prat ---------- */
 const chatEl = $('chat');
@@ -617,7 +725,7 @@ chatEl.addEventListener('click', () => { chatEl.classList.toggle('big'); chatEl.
 const dlgEl = $('dialog'), pg = $('portrait').getContext('2d');
 let dlgNext = null;
 function speaker(npcId, isMe) {
-  if (isMe) return { name: S.name, role: '', look: S.look };
+  if (isMe) return { name: S.name, role: '', look: playerLook() };
   const d = NPCS[npcId] || { name: '?', role: '', look: S.look };
   return { name: d.name, role: d.role, look: d.look, float: d.float };
 }
@@ -702,23 +810,27 @@ UI.makeX = spec => {
 };
 
 // Rom 23 (banken)
-let bankQty = 1;
+let bankQty = 1, bankFilter = '';
 UI.openBank = () => {
   closeDialog();
   openModal('Rom 23', 'bank', () => {
     const ids = Object.keys(S.bank);
     mBody.innerHTML = qtyRow(bankQty, [[1, '1'], [5, '5'], [10, '10'], ['all', 'Alle']], 'bq') +
-      `<div class="sub">I Rom 23 · ${ids.length} slag</div><div class="grid w" id="bk">${ids.length ? ids.map(id => `<button class="slot" data-b="${id}" aria-label="${esc(ITEMS[id].name)}">${slotHtml(id, S.bank[id])}</button>`).join('') : '<div class="info" style="grid-column:1/-1">Rommet er tomt. Ingenting varer, men ingenting går tapt.</div>'}</div>` +
+      (ids.length > 8 ? `<input class="ta" id="bsearch" style="min-height:0;height:38px;font:600 14px Nunito,sans-serif;margin-top:8px" placeholder="Søk i Rom 23 …" value="${esc(bankFilter)}" autocomplete="off" aria-label="Søk i banken">` : '') +
+      `<div class="sub">I Rom 23 · ${ids.length} slag</div><div class="grid w" id="bk">${ids.length ? ids.map(id => `<button class="slot" data-b="${id}" data-n="${esc(ITEMS[id].name.toLowerCase())}" aria-label="${esc(ITEMS[id].name)}"${bankFilter && !ITEMS[id].name.toLowerCase().includes(bankFilter) ? ' style="display:none"' : ''}>${slotHtml(id, S.bank[id])}</button>`).join('') : '<div class="info" style="grid-column:1/-1">Rommet er tomt. Ingenting varer, men ingenting går tapt.</div>'}</div>` +
       `<div class="sub">Sekken din – trykk for å sette inn</div><div class="grid w" id="bi">${S.inv.map((s, i) => s ? `<button class="slot" data-i="${i}">${slotHtml(s.id, s.n)}</button>` : '<div class="slot"></div>').join('')}</div>` +
-      '<div class="row" style="margin-top:10px"><button class="btn alt" id="bdep">Sett inn alt</button></div>';
+      '<div class="row" style="margin-top:10px"><button class="btn alt" id="bdep">Sett inn alt</button><button class="btn alt" id="bdepw">Sett inn utstyret</button></div>';
+    const q = $('bsearch');
+    if (q) q.oninput = () => { bankFilter = q.value.trim().toLowerCase(); for (const b of $('bk').children) if (b.dataset.n) b.style.display = !bankFilter || b.dataset.n.includes(bankFilter) ? '' : 'none'; };
   });
   sfx('click');
 };
 const takeN = (have, q) => (q === 'all' ? have : Math.min(q, have));
-bindPress(mBody, '[data-b],[data-i],[data-bq],#bdep,[data-sq],[data-sh]', el => {
+bindPress(mBody, '[data-b],[data-i],[data-bq],#bdep,#bdepw,[data-sq],[data-sh]', el => {
   if (modalKind === 'bank') {
     if (el.dataset.bq) { bankQty = el.dataset.bq === 'all' ? 'all' : +el.dataset.bq; return modalRender(); }
     if (el.id === 'bdep') { bankDepositAll(); return modalRender(); }
+    if (el.id === 'bdepw') { if (!bankDepositWorn()) msg('Du har ikke på deg noe utstyr.', 'dim'); return modalRender(); }
     if (el.dataset.b) { bankWithdraw(el.dataset.b, takeN(S.bank[el.dataset.b] || 0, bankQty)); sfx('pickup'); return modalRender(); }
     if (el.dataset.i) { const s = S.inv[+el.dataset.i]; if (s) { bankDeposit(+el.dataset.i, takeN(invCount(s.id), bankQty)); sfx('drop'); } return modalRender(); }
   }
@@ -733,7 +845,7 @@ bindPress(mBody, '[data-b],[data-i],[data-bq],#bdep,[data-sq],[data-sh]', el => 
     else if (el.dataset.i) { const i = +el.dataset.i, s = S.inv[i]; if (!s) return; const nm = ITEMS[s.id].name; openMenu(x, y, [1, 5, 10, 'all'].map(q => ({ verb: q === 'all' ? 'Sett inn alle' : `Sett inn ${q}`, noun: nm, cls: 'inv', fn: () => { if (S.inv[i]) bankDeposit(i, takeN(invCount(S.inv[i].id), q)); modalRender && modalRender(); } })), nm); }
   } else if (modalKind === 'shop') {
     if (el.dataset.sh) { const id = el.dataset.sh, nm = ITEMS[id].name; openMenu(x, y, [{ verb: 'Pris', noun: nm, cls: 'inv', fn: () => msg(`${nm} koster ${fmt(ITEMS[id].value)} mynter.`) }].concat([1, 5, 10].map(q => ({ verb: `Kjøp ${q}`, noun: nm, cls: 'inv', fn: () => { shopBuy(id, q); modalRender && modalRender(); } }))).concat([{ verb: 'Undersøk', noun: nm, cls: 'inv', fn: () => msg(ITEMS[id].ex, 'ex') }]), nm); }
-    else if (el.dataset.i) { const i = +el.dataset.i, s = S.inv[i]; if (!s) return; const nm = ITEMS[s.id].name; openMenu(x, y, [{ verb: 'Verdi', noun: nm, cls: 'inv', fn: () => msg(s.id === 'mynter' ? 'Torvald tar ikke imot mynter.' : `Torvald gir deg ${fmt(sellPrice(s.id))} mynter for ${nm.toLowerCase()}.`) }].concat([1, 5, 10].map(q => ({ verb: `Selg ${q}`, noun: nm, cls: 'inv', fn: () => { sellSlot(i, q); modalRender && modalRender(); } }))), nm); }
+    else if (el.dataset.i) { const i = +el.dataset.i, s = S.inv[i]; if (!s) return; const nm = ITEMS[s.id].name; openMenu(x, y, [{ verb: 'Verdi', noun: nm, cls: 'inv', fn: () => msg(s.id === 'mynter' ? `${SHOPS[shopId].keeper} tar ikke imot mynter.` : ITEMS[s.id].quest ? 'Den er for viktig til å selges.' : `${SHOPS[shopId].keeper} gir deg ${fmt(sellPrice(s.id))} mynter for ${nm.toLowerCase()}.`) }].concat([1, 5, 10].map(q => ({ verb: `Selg ${q}`, noun: nm, cls: 'inv', fn: () => { sellSlot(i, q); modalRender && modalRender(); } }))), nm); }
   }
 });
 
@@ -742,14 +854,15 @@ let shopQty = 1, shopId = 'handel';
 function sellSlot(i, n) {
   const s = S.inv[i];
   if (!s) return;
-  if (s.id === 'mynter') return msg('Torvald tar ikke imot mynter.');
+  if (s.id === 'mynter') return msg(`${SHOPS[shopId].keeper} tar ikke imot mynter.`);
+  if (ITEMS[s.id].quest) return msg('Den er for viktig til å selges.');
   const cnt = Math.min(n, invCount(s.id)), p = sellPrice(s.id), nm = ITEMS[s.id].name.toLowerCase();
   shopSell(i, n);
   msg(`Du selger ${cnt > 1 ? cnt + ' × ' : ''}${nm} for ${fmt(p * cnt)} mynter.`, 'dim');
 }
 UI.openShop = id => {
   closeDialog();
-  shopId = id || 'handel';
+  shopId = id || 'handel'; curShop = shopId;
   const sh = SHOPS[shopId];
   openModal(sh.name, 'shop', () => {
     mBody.innerHTML = qtyRow(shopQty, [[1, 'Kjøp/selg 1'], [5, '5'], [10, '10']], 'sq') +
@@ -862,7 +975,8 @@ function drawPreview(t) {
 function showTitle(saved) {
   mode = 'title';
   $('title').classList.remove('hidden');
-  ['hud', 'side', 'panel', 'chat'].forEach(id => $(id).classList.add('hidden'));
+  ['hud', 'side', 'panel', 'chat', 'track'].forEach(id => $(id).classList.add('hidden'));
+  trackKey = 'off';
   swatches('sw-hair', 'hair', START_LOOKS.hair);
   swatches('sw-style', 'style', START_LOOKS.style);
   swatches('sw-skin', 'skin', START_LOOKS.skin);
@@ -901,13 +1015,32 @@ function startGame(state, fresh) {
   msg('Velkommen til Shpongleland – landet bak lukkede øyelokk.', 'lore');
   if (fresh || !S.tut) msg('Snakk med Lumi på torget. Hun har et gult utropstegn over hodet.', 'quest');
   else msg('Ingenting varer, men ingenting går tapt. Velkommen tilbake!', 'dim');
+  trackKey = ''; renderTrack();
+  applyVolumes();
   setMusic(S.music);
   save();
   lastTickAt = now();
 }
 
 /* ---------- løkke ---------- */
-let hoverAt = 0, chatterAt = 0, mmAt = 0;
+let hoverAt = 0, chatterAt = 0, mmAt = 0, ambAt = 0, renderErr = 0;
+/* ---------- feilmelding ved krasj ---------- */
+let crashShown = false;
+function showCrash(err) {
+  console.error(err);
+  if (crashShown || !document.body) return;
+  crashShown = true;
+  try { if (mode === 'play') save(); } catch (e) { /* */ }
+  const d = document.createElement('div');
+  d.id = 'crash'; d.setAttribute('role', 'alert');
+  d.innerHTML = `<b>Oi, noe gikk galt.</b> ${mode === 'play' ? 'Spillet ditt er lagret. ' : ''}Du kan fortsette, eller laste inn på nytt hvis noe oppfører seg rart.
+    <div class="row"><button class="btn" id="cr-re">Last inn på nytt</button><button class="btn alt" id="cr-ok">Fortsett</button></div>`;
+  document.body.appendChild(d);
+  $('cr-re').onclick = () => location.reload();
+  $('cr-ok').onclick = () => { d.remove(); crashShown = false; };
+}
+window.addEventListener('error', e => { if (e.error) showCrash(e.error); });
+window.addEventListener('unhandledrejection', e => showCrash(e.reason));
 function frame() {
   requestAnimationFrame(frame);
   const t = now(), dt = Math.min(0.1, (t - lastFrame) / 1000 || 0.016);
@@ -922,13 +1055,14 @@ function frame() {
     let n = 0;
     while (t - lastTickAt >= TICK_MS && n < 4) { lastTickAt += TICK_MS; gameTick(); n++; }
     if (t - lastTickAt >= TICK_MS) lastTickAt = t;
+    if (t > ambAt) { ambAt = t + 500; ambTick(R3.on && R3.dn && R3.phase > 0.74); }
     if (t > chatterAt) {
       chatterAt = t + 7000 + Math.random() * 6000;
       const n2 = NPCL.filter(e => (e.id === 'borger' || e.id === 'borger2' || e.id === 'floyte') && Math.abs(e.x - P.x) < 10 && Math.abs(e.y - P.y) < 7);
       if (n2.length) { const e = n2[Math.floor(Math.random() * n2.length)]; e.say = { text: e.id === 'floyte' ? '♪ ♫ ♪' : CHATTER[Math.floor(Math.random() * CHATTER.length)], until: t + 4500 }; }
     }
   }
-  try { render(t, dt); } catch (e) { console.error(e); }
+  try { render(t, dt); renderErr = 0; } catch (e) { console.error(e); if (++renderErr === 90) showCrash(e); }
   if (t > mmAt) { mmAt = t + 90; drawMinimap(t); }
   if (mouse && t > hoverAt) { hoverAt = t + 120; updateHover(); }
   if (mode === 'title') drawPreview(t);

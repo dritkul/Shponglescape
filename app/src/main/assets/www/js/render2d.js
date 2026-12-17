@@ -163,7 +163,7 @@ function drawEnt(g, d, t) {
   if (d.kind === 'player') {
     Object.assign(st, playerState(t));
     if (P.dead) g.globalAlpha = 0.5;
-    drawHuman(g, fx, fy, Z, S.look, st);
+    drawHuman(g, fx, fy, Z, playerLook(), st);
     g.globalAlpha = 1;
     const a = P.action;
     if (st.act === 'fish' && st._tip && a) {

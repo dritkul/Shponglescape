@@ -391,7 +391,7 @@ function genWorld() {
   // 17. people and monsters
   const N = (id, x, y, r = 0) => SPAWNS.npcs.push({ id, x, y, r });
   N('eldrid', 38, 50, 1); N('sigrun', 34, 40, 1); N('torvald', 45, 40, 1); N('haldor', 46, 57, 1);
-  N('kari', 31, 63, 2); N('ola', pc + 2, 59, 1); N('floyte', 55, 54, 1); N('borger', 44, 48, 4); N('borger2', 36, 52, 4);
+  N('kari', 31, 63, 2); N('ola', pc + 2, 59, 1); N('floyte', 55, 54, 1); N('dagny', 95, 71, 1); N('vera', 39, 32, 1); N('borger', 44, 48, 4); N('borger2', 36, 52, 4);
   const M = (k, cx, cy, n, r) => { for (let i = 0; i < n; i++) SPAWNS.mons.push({ k, x: cx + Math.round((R() - 0.5) * r * 1.6), y: cy + Math.round((R() - 0.5) * r * 1.6), r }); };
   M('rotte', 28, 67, 5, 2); M('hone', 18, 65, 6, 2); M('villsvin', 71, 41, 6, 5); M('skogtroll', 83, 31, 5, 3);
   M('varg', 96, 22, 6, 4); M('draug', 98, 81, 6, 3); M('jotun', 101, 8, 1, 2);

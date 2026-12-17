@@ -157,12 +157,59 @@ function stopDrone() {
   d.nodes.forEach(n => n.stop(t + 1.6));
   AU.drone = null;
 }
+const musVol = () => 0.85 * (S && typeof S.volMus === 'number' ? S.volMus : 0.6);
+const sfxVol = () => 1.0 * (S && typeof S.volSfx === 'number' ? S.volSfx : 0.6);
+function applyVolumes() {
+  if (!AU.ctx) return;
+  const t = AU.ctx.currentTime;
+  AU.sfx.gain.setTargetAtTime(sfxVol(), t, 0.05);
+  if (AU.musOn) AU.mus.gain.setTargetAtTime(musVol(), t, 0.1);
+}
+/* ---------- områdestemninger ---------- */
+// perc: trommer, root: transponering, flute: sannsynlighet for fløytefraser, arp: glassarpeggio, metal: metallisk perkusjon
+const MOODS = {
+  by: { perc: 1, root: 0, flute: 0.7, arp: 0 },
+  skog: { perc: 0.5, root: 5, flute: 0.85, arp: 0.25 },
+  vann: { perc: 0, root: -2, flute: 0.5, arp: 1 },
+  fjell: { perc: 0.3, root: -5, flute: 0.45, arp: 0.4 },
+  grav: { perc: 0, root: -7, flute: 0.3, arp: 0.6, eerie: 1 },
+  gruve: { perc: 1, root: 3, flute: 0.4, arp: 0, metal: 1 },
+};
+const REGION = {
+  'Shpongleby': 'by', 'Dorset-gården': 'by', 'Sporeskogen': 'skog', 'Botaniske dimensjoner': 'skog', 'Fraktalskogen': 'skog',
+  'Havet av salig bevissthet': 'vann', 'Shpongle-sjøen': 'vann', 'Fløytefruktelva': 'vann', 'Stjernefjellet': 'fjell',
+  'Sannhetens guddommelige topp': 'fjell', 'Dampryktenes gravlund': 'grav', 'Myra bak lukkede øyelokk': 'grav', 'Molekylgruvene': 'gruve',
+};
+AU.mood = MOODS.by; AU.region = 'by';
+function setRegion(place) {
+  const r = REGION[place] || 'by';
+  if (r === AU.region) return;
+  AU.region = r; AU.mood = MOODS[r];
+}
+// omgivelseslyder: små hendelser med jevne mellomrom
+let ambNext = 0;
+function ambTick(night) {
+  const c = AU.ctx;
+  if (!c || c.state !== 'running' || (S && !S.sound) || !S) return;
+  const t = c.currentTime;
+  if (t < ambNext) return;
+  ambNext = t + 2.5 + Math.random() * 5;
+  const r = AU.region, o = { out: AU.sfx };
+  try {
+    if (r === 'vann') { hiss(t, 2.6, 0.05, 'lowpass', 500 + Math.random() * 300, { a: 1.1, out: AU.sfx, rev: 0.3 }); }
+    else if (r === 'fjell') { hiss(t, 3.2, 0.04, 'bandpass', 700 + Math.random() * 500, { a: 1.4, q: 2, out: AU.sfx, rev: 0.4 }); }
+    else if (r === 'grav') { tone('sine', hz(50 + Math.floor(Math.random() * 6)), t, 2.4, 0.03, { a: 1, to: hz(47), out: AU.sfx, rev: 0.6, dly: 0.4 }); }
+    else if (r === 'gruve') { const f = 1800 + Math.random() * 1600; tone('triangle', f, t, 0.08, 0.04, { out: AU.sfx, rev: 0.5, dly: 0.5 }); }
+    else if (night) { for (let i = 0; i < 3; i++) tone('sine', 4200 + Math.random() * 300, t + i * 0.09, 0.04, 0.012, o); }
+    else { const f = 2400 + Math.random() * 1400; for (let i = 0; i < 2 + Math.floor(Math.random() * 3); i++) tone('sine', f * (1 + i * 0.06), t + i * 0.11, 0.07, 0.022, { to: f * 1.3, out: AU.sfx, rev: 0.2 }); }
+  } catch (e) { /* lyd er valgfritt */ }
+}
 function setMusic(on) {
   if (!AU.ctx) return;
   const t = AU.ctx.currentTime;
   AU.mus.gain.cancelScheduledValues(t);
   AU.mus.gain.setValueAtTime(AU.mus.gain.value, t);
-  AU.mus.gain.linearRampToValueAtTime(on ? 0.5 : 0, t + (on ? 2 : 0.6));
+  AU.mus.gain.linearRampToValueAtTime(on ? musVol() : 0, t + (on ? 2 : 0.6));
   if (on && !AU.musOn) { AU.musOn = true; AU.next = t + 0.1; AU.step = 0; startDrone(); }
   else if (!on && AU.musOn) { AU.musOn = false; stopDrone(); }
 }
@@ -176,33 +223,35 @@ function musicTick() {
 }
 function schedStep(step, t) {
   const s = step % 16, bar = Math.floor(step / 16), sec = bar % 32;
-  const groove = sec >= 8 && sec < 24, breakdown = sec >= 24;
+  const M = AU.mood, groove = M.perc > 0 && sec >= 8 && sec < 24, breakdown = sec >= 24 || (M.arp >= 1 && sec >= 8);
+  const R0 = M.root;
   const sw = s % 2 ? SIX * 0.16 : 0; // svikt
   const tt = t + sw, o = { out: AU.mus };
   // perkusjon
   if (groove) {
-    if (s === 0 || (s === 10 && bar % 2)) tone('sine', 120, t, 0.32, 0.55, { to: 42, slide: 0.12, out: AU.mus });
+    if (M.perc >= 1 && (s === 0 || (s === 10 && bar % 2))) tone('sine', 120, t, 0.32, 0.55, { to: 42, slide: 0.12, out: AU.mus });
+    if (M.metal && s % 4 === 3 && Math.random() < 0.5) tone('triangle', 2200 + Math.random() * 900, tt, 0.06, 0.03, { out: AU.mus, rev: 0.4 });
     if (s % 4 === 2) hiss(tt, 0.05, 0.07, 'highpass', 7600, o);
     else if (s % 2 && Math.random() < 0.35) hiss(tt, 0.03, 0.03, 'highpass', 9000, o);
     if (s === 8) { hiss(t, 0.16, 0.12, 'bandpass', 1800, { q: 0.8, out: AU.mus, rev: 0.25 }); }
     if ((s === 7 || s === 13 || s === 15) && Math.random() < 0.6) { tone('sine', 410, tt, 0.12, 0.13, { to: 300, out: AU.mus }); hiss(tt, 0.03, 0.06, 'bandpass', 2600, { q: 3, out: AU.mus }); }
     // bass
-    for (const [st, d] of BASS) if (st === s) tone('sawtooth', hz(deg2midi(d, 38)), t, SIX * 1.6, 0.13, { lp: 380, q: 4, out: AU.mus });
+    if (M.perc >= 0.5) for (const [st, d] of BASS) if (st === s) tone('sawtooth', hz(deg2midi(d, 38 + R0)), t, SIX * 1.6, 0.13, { lp: 380, q: 4, out: AU.mus });
   } else if (!breakdown && s % 8 === 4 && Math.random() < 0.5) hiss(tt, 0.06, 0.04, 'highpass', 8000, { out: AU.mus, dly: 0.5 });
   // pads hver fjerde takt
   if (s === 0 && bar % 4 === 0) {
     const ch = CHORDS[(bar / 4) % 4];
-    ch.forEach((d, i) => tone('sawtooth', hz(deg2midi(d, 50)), t, SIX * 64, 0.022, { a: 1.8, lp: 900 + i * 150, out: AU.mus, rev: 0.5, detune: (i - 1) * 6 }));
+    ch.forEach((d, i) => tone('sawtooth', hz(deg2midi(d, 50 + R0)), t, SIX * 64, 0.022, { a: 1.8, lp: (M.eerie ? 600 : 900) + i * 150, out: AU.mus, rev: 0.5, detune: (i - 1) * (M.eerie ? 22 : 6) }));
   }
   // glassarpeggio i breakdown
-  if (breakdown && s % 2 === 0) {
+  if ((breakdown || (M.arp && Math.random() < M.arp * 0.3)) && s % 2 === 0) {
     const ch = CHORDS[Math.floor(bar / 4) % 4], d = ch[(s / 2) % 3] + 7 * ((s >> 3) & 1);
-    tone('sine', hz(deg2midi(d, 74)), t, 0.25, 0.035, { out: AU.mus, dly: 0.6, rev: 0.3 });
+    tone('sine', hz(deg2midi(d, 74 + R0)), t, 0.25, 0.035, { out: AU.mus, dly: 0.6, rev: 0.3 });
   }
   // fløyte: fraser på to takter
-  if (s === 0 && bar % 2 === 0 && Math.random() < (groove ? 0.7 : 0.55)) phrase(t, sec < 8 ? 0.6 : 1);
+  if (s === 0 && bar % 2 === 0 && Math.random() < (groove ? M.flute : M.flute * 0.8)) phrase(t, sec < 8 ? 0.6 : 1, R0);
 }
-function phrase(t, density) {
+function phrase(t, density, R0 = 0) {
   const lens = [2, 2, 3, 4, 4, 6, 8];
   let pos = Math.random() < 0.4 ? 2 : 0, d = AU.lastDeg, prevF = 0;
   while (pos < 26) {
@@ -210,13 +259,13 @@ function phrase(t, density) {
     const L = lens[Math.floor(Math.random() * lens.length)];
     d += [-2, -1, -1, 1, 1, 2, 0, 3, -3][Math.floor(Math.random() * 9)];
     d = Math.max(-1, Math.min(11, d));
-    const f = hz(deg2midi(d, 62));
-    if (Math.random() < 0.25) flute(t + pos * SIX, hz(deg2midi(d + 1, 62)), SIX * 0.6, 0.06, { out: AU.mus });
+    const f = hz(deg2midi(d, 62 + R0));
+    if (Math.random() < 0.25) flute(t + pos * SIX, hz(deg2midi(d + 1, 62 + R0)), SIX * 0.6, 0.06, { out: AU.mus });
     flute(t + pos * SIX + (Math.random() < 0.25 ? SIX * 0.5 : 0), f, SIX * L * 0.95, 0.075, { out: AU.mus, glide: prevF && Math.random() < 0.3 ? prevF : 0 });
     prevF = f; pos += L;
   }
   const end = [0, 2, 4, 7][Math.floor(Math.random() * 4)];
-  flute(t + pos * SIX, hz(deg2midi(end, 62)), SIX * 6, 0.07, { out: AU.mus, glide: prevF });
+  flute(t + pos * SIX, hz(deg2midi(end, 62 + R0)), SIX * 6, 0.07, { out: AU.mus, glide: prevF });
   AU.lastDeg = end;
 }
 function audioPause() { if (AU.ctx && AU.ctx.state === 'running') AU.ctx.suspend().catch(noop); }

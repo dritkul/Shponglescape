@@ -79,6 +79,10 @@ defItem('fiskestang', 'Fiskestang', { value: 12, icon: { k: 'rod' }, ex: 'Brukes
 defItem('fluestang', 'Fluestang', { value: 30, icon: { k: 'rod', fly: 1 }, ex: 'Brukes med kosmiske fjær i elva.' });
 
 defItem('tresverd', 'Tresverd', { value: 2, icon: { k: 'sword', c: '#c08a58', d: '#6a4a2a' }, equip: { slot: 'weapon', acc: 2, str: 2, req: {} }, ex: 'Et øvingssverd av spiralved.' });
+defItem('spiralkappe', 'Spiralkappe', { value: 160, icon: { k: 'cape', c: '#7a3fbf', d: '#ffd23f' }, equip: { slot: 'cape', def: 2, req: {} }, wear: { cape: '#7a3fbf' }, ex: 'En lilla kappe brodert med gylne spiraler.' });
+defItem('dampkappe', 'Dampkappe', { value: 900, icon: { k: 'cape', c: '#9fe8ff', d: '#4a5fa0', glow: 1 }, equip: { slot: 'cape', acc: 2, str: 1, def: 7, req: { defence: 20 } }, wear: { cape: '#8fdcf0', capeGlow: 1 }, ex: 'Vevd av damp og gamle rykter. Den blafrer selv når det er vindstille.' });
+defItem('tredje_oye', 'Tredje øye-amulett', { value: 1200, icon: { k: 'amulet', c: '#c77dff' }, equip: { slot: 'neck', acc: 8, str: 4, def: 3, req: {} }, wear: { third: 1 }, ex: 'Gjennom den ser du det de andre bare drømmer om.' });
+defItem('dampessens', 'Dampessens', { value: 0, icon: { k: 'crystal' }, quest: 1, ex: 'Et rykte som har kondensert til en dråpe. Den hvisker.' });
 defItem('frostsverd', 'Molekylsverd', { value: 4000, icon: { k: 'sword', c: '#b8f2ff', d: '#7a3fbf', glow: 1 }, equip: { slot: 'weapon', acc: 34, str: 32, req: { attack: 40 } }, ex: 'Molekylene i bladet sjonglerer seg selv.' });
 
 const METALS = {
@@ -176,8 +180,12 @@ const NPCS = {
     look: { skin: '#c98e62', hair: '#1e1a18', style: 'bald', beard: '#2a2420', shirt: '#7a3b6a', pants: '#3a3030', apron: '#5a3a24', goggles: 1 } },
   kari: { name: 'Kari', role: 'Bonde på Dorset-gården', opts: ['Snakk med'], ex: 'Hun ser verden litt annerledes enn de fleste.',
     look: { skin: '#f0caa8', hair: '#ff9a3d', style: 'braid', shirt: '#d13b7a', pants: '#3b4f9a' } },
-  ola: { name: 'Ola', role: 'Fisker', opts: ['Snakk med'], ex: 'Lukter av sjø, tjære og salig bevissthet.',
+  ola: { name: 'Ola', role: 'Fisker', opts: ['Snakk med', 'Handel'], reach: 1, shop: 'fiske', ex: 'Lukter av sjø, tjære og salig bevissthet.',
     look: { skin: '#d8a07a', hair: '#9a9a9a', style: 'short', beard: '#b0b0b0', shirt: '#2f7f9f', pants: '#3a3a3a', hat: '#ffd23f' } },
+  dagny: { name: 'Dagny', role: 'Gravlundsvokter', opts: ['Snakk med'], ex: 'Hun har voktet gravlunden så lenge at hun selv har begynt å dampe litt.',
+    look: { skin: '#e6c2a2', hair: '#b8c8d8', style: 'bun', shirt: '#4a5fa0', pants: '#2a2a3a', cape: '#6a7fc0' } },
+  vera: { name: 'Vera', role: 'Kurator i Bevissthetsmuseet', opts: ['Snakk med'], ex: 'Hun katalogiserer ting som bare finnes når ingen ser på dem.',
+    look: { skin: '#c68b5e', hair: '#1e1a30', style: 'braid', shirt: '#7a3fbf', pants: '#2e1f4a', goggles: 1 } },
   floyte: { name: 'Fløytemesteren', role: '', opts: ['Snakk med'], ex: 'Tonene fra fløyta hans blir til små fugler.',
     look: { skin: '#d9a07c', hair: '#f4f4f4', style: 'long', beard: '#f4f4f4', shirt: '#ff6b3d', pants: '#5a2a7a', flute: 1 } },
   borger: { name: 'Svevende borger', role: '', opts: ['Snakk med'], float: 1, ex: 'Et stolt medlem av Levitasjonsnasjonen.',
@@ -187,13 +195,18 @@ const NPCS = {
 };
 
 const SHOPS = {
-  handel: { name: 'Tedøs-handelen', stock: ['bronse_oks', 'bronse_hakke', 'fyrstaal', 'hammer', 'garn', 'fiskestang', 'fluestang', 'agn', 'fjaer', 'te', 'bronse_sverd', 'bronse_hjelm', 'bronse_skjold'] },
+  handel: { name: 'Tedøs-handelen', keeper: 'Torvald', stock: ['bronse_oks', 'bronse_hakke', 'fyrstaal', 'hammer', 'garn', 'fiskestang', 'fluestang', 'agn', 'fjaer', 'te', 'bronse_sverd', 'bronse_hjelm', 'bronse_skjold', 'spiralkappe'] },
+  // Ola betaler bedre for fisk (60 % av verdien i stedet for 40 %)
+  fiske: { name: 'Olas fiskebu', keeper: 'Ola', stock: ['garn', 'fiskestang', 'fluestang', 'agn', 'fjaer', 'reke', 'sild'],
+    pays: ['raa_reke', 'reke', 'raa_sild', 'sild', 'raa_orret', 'orret', 'raa_laks', 'laks'] },
 };
 
 const QUESTS = [
   { id: 'rotter', name: 'Sporeplagen', qp: 1, start: 'Snakk med Kari på Dorset-gården sørvest for Shpongleby.' },
   { id: 'smed', name: 'Molekylsjonglørens lærling', qp: 1, start: 'Snakk med smeden Haldor i Molekylsmia sør for torget.' },
   { id: 'fest', name: 'En ny måte å si hurra på', qp: 1, start: 'Snakk med fiskeren Ola ved brygga i vest.' },
+  { id: 'damp', name: 'Damprykter', qp: 1, start: 'Snakk med gravlundsvokteren Dagny ved stien til myra i sørøst.' },
+  { id: 'oye', name: 'Det tredje øyet', qp: 1, start: 'Snakk med kuratoren Vera i Bevissthetsmuseet nord for torget.' },
   { id: 'jotun', name: 'Hjernen i fisketanken', qp: 2, start: 'Snakk med Lumi på torget i Shpongleby.' },
 ];
 

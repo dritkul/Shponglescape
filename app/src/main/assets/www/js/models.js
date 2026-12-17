@@ -872,8 +872,9 @@ function humanParts(L, g) {
   }
   if (L.cape) {
     mb.sway = 1; mb.gy = 0.6; mb.swayH = -0.5;
+    if (L.capeGlow) mb.em = 0.45;
     mb.quad(-0.16, 0.62, -0.1, 0.16, 0.62, -0.1, 0.22, 0.1, -0.2, -0.22, 0.1, -0.2, C(L.cape), [0, 0.4, 0]);
-    mb.sway = 0;
+    mb.sway = 0; mb.em = 0;
     P.cape = done();
   }
   return P;

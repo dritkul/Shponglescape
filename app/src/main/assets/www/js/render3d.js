@@ -538,7 +538,7 @@ const R3 = (() => {
     let look = null;
     if (a && !P.path.length) { if (a.m) look = [a.m.x, a.m.y]; else if (a.e) look = [a.e.x, a.e.y]; else if (a.x !== undefined) look = [a.x, a.y]; }
     const yaw = yawOf(P, r, t, dt, look), x = r.x + 0.5, z = r.y + 0.5, gy = groundAt(x, z);
-    const parts = human3(S.look, { head: st.helm, body: st.body, shield: st.shield });
+    const parts = human3(playerLook(), { head: st.helm, body: st.body, shield: st.shield });
     const fall = P.dead ? clamp(4 - P.deadT + (t - lastTickAt) / TICK_MS, 0, 1) : 0;
     const pose = { walk: r.mv ? r.ph : -1, t: t / 1000, act: st.act, actT: st.actT, float: st.float, fall, wpn: st.wpn };
     const lift = humanRig(eb, parts, x, gy, z, yaw, 1, pose, flash(P, t) || (P.dead ? DEADT : null));
